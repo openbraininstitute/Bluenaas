@@ -37,8 +37,10 @@ cleared, like the others, with `DELETE /admin/cache/spiny-morphology-pack`.
 
 ## Queue
 
-Files up to 300 MiB are built on `low`, larger ones on `4cpu-16gb`. A file of 282 MB peaks at
-0.86 GB of memory and builds in 17 s.
+Files up to 300 MiB are built on `low`, larger ones on `4cpu-16gb`. On one core of an M4 Pro, a
+file of 282 MB builds in 13.6 s, peaks at 0.72 GB of memory and gives a pack of 38.5 MB; one of
+2.13 GB builds in 108 s, peaks at 4.79 GB and gives a pack of 283 MB. Memory peaks while the H5 is
+read, then stays flat.
 
 ## Libraries
 
