@@ -45,3 +45,6 @@ tmp/
 
 # Test files
 tests/
+
+# Native builds of the host
+build/

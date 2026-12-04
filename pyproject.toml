@@ -33,6 +33,7 @@ api = [
 worker = [
     "bluecellulab==2.6.112",
     "bluepysnap==3.0.8",
+    "dracopy==2.2.0",
     "efel==5.7.27",
     "filelock==3.25.0",
     "h5py==3.16.0",

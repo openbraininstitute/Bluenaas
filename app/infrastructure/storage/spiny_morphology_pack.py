@@ -1,0 +1,202 @@
+"""The morphologies' spiny morphology packs in the cache, read by the API and built by the jobs.
+
+A pack is built the first time it is asked for and kept in the cache until the cache is cleared.
+Its directory holds the pack once `.ready` is there, or `.no-pack` with the reason it never will. A
+new format version is a new directory, so packs of the previous one are built again.
+
+A pack is keyed by its asset's id. The cache is shared by every user, and an asset's sha256 is the
+one its uploader declared where the upload was multipart, so a key by digest would let one user's
+file stand in for another's.
+
+Nothing here imports the worker's dependencies: the API runs the failure callback of a build whose
+worker died, when it cleans up the registry of started jobs.
+"""
+
+import json
+import os
+from contextlib import suppress
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from uuid import UUID
+
+from entitysdk.common import ProjectContext
+from loguru import logger
+from rq import Callback, Retry
+from rq.exceptions import DuplicateJobError
+from rq.job import Job, JobStatus
+
+from app.config.settings import settings
+from app.constants import DIR_LOCK_FILE_NAME, MAX_JOB_TIMEOUT, READY_MARKER_FILE_NAME
+from app.context import cid_var
+from app.domains.cell_morphology.spiny_morphology_pack import (
+    SPINY_MORPHOLOGY_PACK_VERSION,
+    NoSpinyMorphologyPackReason,
+)
+from app.infrastructure.redis import redis_client
+from app.infrastructure.rq import JobQueue, get_queue
+from app.infrastructure.storage import uuid_subpath, write_atomically
+from app.infrastructure.storage.epoch import CacheKind, epoch_dir_name
+from app.job import JobFn
+
+PACK_FILE_NAME = "pack.smpack"
+PACK_INFO_FILE_NAME = "pack.json"
+NO_PACK_FILE_NAME = ".no-pack"
+
+# Files up to this size are built on `low`, in one worker's share of a shared task: one of 282 MB
+# peaks at 0.86 GB
+SMALL_SOURCE_BYTES = 300 * 2**20
+# No pack is built of a larger file
+MAX_SOURCE_BYTES = 2 * 2**30
+
+BUILD_QUEUES = (JobQueue.LOW, JobQueue.CPU4_MEM16)
+
+# A build that failed after its retry is not tried again for this long
+FAILED_BUILD_TTL = 24 * 60 * 60
+
+# How long a request that queues a build keeps the others from queueing the same one, at most
+ENQUEUE_GUARD_SECONDS = 10
+
+LIVE_STATUSES = frozenset(
+    {JobStatus.QUEUED, JobStatus.SCHEDULED, JobStatus.STARTED, JobStatus.DEFERRED}
+)
+
+
+@dataclass(frozen=True)
+class PackInfo:
+    size: int
+    sha256: str
+    # The byte ranges of the pack's parts, end excluded, by name
+    parts: dict[str, list[int]]
+
+
+def pack_dir(epoch: str, asset_id: UUID, version: int = SPINY_MORPHOLOGY_PACK_VERSION) -> Path:
+    """The directory of the pack of the spines asset in the given epoch of the cache. Not
+    created.
+    """
+    return (
+        settings.STORAGE_PATH
+        / CacheKind.SPINY_MORPHOLOGY_PACK.value
+        / epoch_dir_name(epoch)
+        / f"v{version}"
+        / uuid_subpath(asset_id)
+    )
+
+
+def read_pack_info(directory: Path) -> PackInfo | None:
+    """The pack's info, None if it is not ready."""
+    if not (directory / READY_MARKER_FILE_NAME).exists():
+        return None
+    try:
+        return PackInfo(**json.loads((directory / PACK_INFO_FILE_NAME).read_text()))
+    except (OSError, ValueError, TypeError):
+        logger.warning(
+            f"The spiny morphology pack in {directory} is ready but its info can't be read"
+        )
+        return None
+
+
+def read_no_pack_reason(directory: Path) -> NoSpinyMorphologyPackReason | None:
+    try:
+        return NoSpinyMorphologyPackReason(
+            json.loads((directory / NO_PACK_FILE_NAME).read_text())["reason"]
+        )
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        logger.warning(f"The no-pack marker in {directory} can't be read")
+        return NoSpinyMorphologyPackReason.INVALID_FILE
+
+
+def write_pack_info(directory: Path, info: PackInfo) -> None:
+    write_atomically(directory / PACK_INFO_FILE_NAME, json.dumps(asdict(info)))
+
+
+def write_no_pack(directory: Path, reason: NoSpinyMorphologyPackReason, details: str) -> None:
+    write_atomically(
+        directory / NO_PACK_FILE_NAME, json.dumps({"reason": reason.value, "details": details})
+    )
+
+
+def build_queue(source_bytes: int) -> JobQueue:
+    return JobQueue.LOW if source_bytes <= SMALL_SOURCE_BYTES else JobQueue.CPU4_MEM16
+
+
+def build_job_id(epoch: str, asset_id: UUID, queue: JobQueue) -> str:
+    return (
+        f"spiny-morphology-pack-{epoch}-v{SPINY_MORPHOLOGY_PACK_VERSION}-{asset_id}-{queue.value}"
+    )
+
+
+def remove_build_leftovers(job: Job, connection, exc_type, exc_value, traceback) -> None:
+    """The failure callback of a build: frees the pack's lock and removes the partial files.
+
+    It runs as the morphology pack's does, in the worker's work horse or in whichever process cleans
+    up the started jobs after the worker died.
+    """
+    try:
+        # The version the job was queued for, which a deploy may have changed since
+        directory = pack_dir(job.kwargs["epoch"], job.kwargs["asset_id"], job.kwargs["version"])
+        for path in [directory / DIR_LOCK_FILE_NAME, *directory.glob("*.tmp")]:
+            with suppress(FileNotFoundError):
+                os.unlink(path)
+    except Exception:
+        # Raised, it would stop the cleanup of the started jobs before the retry is queued
+        logger.exception(f"Could not remove what the spiny morphology pack build {job.id} left")
+
+    logger.error(
+        f"Spiny morphology pack build {job.id} failed with {exc_type.__name__}: {exc_value}"
+    )
+
+
+def enqueue_build(
+    queue: JobQueue,
+    *,
+    epoch: str,
+    morphology_id: UUID,
+    asset_id: UUID,
+    access_token: str,
+    project_context: ProjectContext,
+) -> Job | None:
+    """Queue the build of the pack of the morphology's asset, unless a job of the same id is
+    already queued or running. Returns the job queued, None if there was one already.
+    """
+    rq_queue = get_queue(queue)
+    job_id = build_job_id(epoch, asset_id, queue)
+
+    # Else a request could delete the job another one has just queued in place of a finished one
+    guard = f"spiny-morphology-pack:enqueue:{job_id}"
+    if not redis_client.set(guard, 1, nx=True, ex=ENQUEUE_GUARD_SECONDS):
+        return None
+
+    try:
+        previous = rq_queue.fetch_job(job_id)
+        if previous is not None:
+            if previous.get_status(refresh=False) in LIVE_STATUSES:
+                return None
+            # Fields a new job does not set would be kept from the previous one
+            previous.delete()
+
+        return rq_queue.enqueue(
+            JobFn.RUN_SPINY_MORPHOLOGY_PACK,
+            job_id=job_id,
+            unique=True,
+            # Else RQ describes the job by its call, the user's token included, and logs it
+            description=f"Spiny morphology pack of {morphology_id}, asset {asset_id}",
+            kwargs={
+                "morphology_id": morphology_id,
+                "asset_id": asset_id,
+                "version": SPINY_MORPHOLOGY_PACK_VERSION,
+                "epoch": epoch,
+                "access_token": access_token,
+                "project_context": project_context,
+            },
+            job_timeout=MAX_JOB_TIMEOUT,
+            retry=Retry(max=1),
+            on_failure=Callback(remove_build_leftovers),
+            failure_ttl=FAILED_BUILD_TTL,
+            meta={"cid": cid_var.get()},
+        )
+    except DuplicateJobError:
+        return None
+    finally:
+        redis_client.delete(guard)

@@ -27,6 +27,9 @@ class JobFn(StrEnum):
     )
     RUN_MORPHOLOGY_PACK = "app.job.handlers.circuit.morphology_pack.build"
 
+    # Cell morphology
+    RUN_SPINY_MORPHOLOGY_PACK = "app.job.handlers.cell_morphology.spiny_morphology_pack.build"
+
     # Simulation result
     RUN_LFP_SUMMARY = "app.job.handlers.simulation_result.lfp_summary.build"
 
