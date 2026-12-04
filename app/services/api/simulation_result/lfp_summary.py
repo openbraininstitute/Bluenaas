@@ -1,10 +1,7 @@
-import hashlib
 import json
 import posixpath
 import re
-import threading
 import time
-from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -52,6 +49,7 @@ from app.infrastructure.storage.lfp_summary import (
 )
 from app.services.api.entitycore import get_entity_or_not_found, user_client
 from app.utils.asyncio import run_async
+from app.utils.expiring import Expiring, user_key
 
 # launch-system labels every report `voltage_report`, LFP included
 LFP_REPORT_LABELS = frozenset({AssetLabel.lfp_report, AssetLabel.voltage_report})
@@ -63,49 +61,12 @@ ACCESS_SECONDS = 60
 # How long a user's answer to whether a summary's groups can be built is kept. The viewer asks for
 # the status every minute while they are missing, and each would ask entitycore again.
 REGROUP_CHECK_SECONDS = 300
-KEPT_ENTRIES = 4096
 
 IN_HAND = LIVE_STATUSES | {JobStatus.FAILED}
 
 
 def _not_found(message: str) -> AppError:
     return AppError(message=message, error_code=None, http_status_code=HTTPStatus.NOT_FOUND)
-
-
-class Expiring[T]:
-    """Values kept for some seconds each, the least recently added dropped past KEPT_ENTRIES."""
-
-    def __init__(self):
-        self._kept: OrderedDict[tuple, tuple[float, T]] = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(self, key: tuple) -> T | None:
-        with self._lock:
-            entry = self._kept.get(key)
-            if entry is None:
-                return None
-            if entry[0] < time.monotonic():
-                del self._kept[key]
-                return None
-            return entry[1]
-
-    def add(self, key: tuple, value: T, seconds: float) -> None:
-        if seconds <= 0:
-            return
-        with self._lock:
-            self._kept[key] = (time.monotonic() + seconds, value)
-            self._kept.move_to_end(key)
-            while len(self._kept) > KEPT_ENTRIES:
-                self._kept.popitem(last=False)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._kept.clear()
-
-
-def _user_key(access_token: str, project_context: ProjectContext, *ids: UUID) -> tuple:
-    token = hashlib.sha256(access_token.encode()).hexdigest()
-    return (token, project_context.project_id, project_context.virtual_lab_id, *ids)
 
 
 # The reports users were found to have access to in the last ACCESS_SECONDS, as entitycore answers.
@@ -122,7 +83,7 @@ def _get_report(
     """The result and its report asset, as the user may see them. The cache is shared by
     everyone, so it is only read for a report the user has access to.
     """
-    key = _user_key(auth.access_token, project_context, result_id, asset_id)
+    key = user_key(auth.access_token, project_context, result_id, asset_id)
     if found := access_found.get(key):
         return found
     result = get_entity_or_not_found(
@@ -379,7 +340,7 @@ def _regroup_if_readable(
     not read its circuit and this user can. It is read as it is until the new one replaces it. A
     user who can't is remembered for REGROUP_CHECK_SECONDS, unless entitycore failed to answer.
     """
-    key = _user_key(access_token, project_context, report.id)
+    key = user_key(access_token, project_context, report.id)
     if regroup_checked.get(key):
         return
     clean_up_abandoned_jobs(BUILD_QUEUES)

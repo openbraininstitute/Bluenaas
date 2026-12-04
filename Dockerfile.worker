@@ -46,6 +46,10 @@ fi
 
 EOT
 
+COPY Makefile ./
+COPY vendor/meshoptimizer/ ./vendor/meshoptimizer/
+RUN make simplifier
+
 # run stage
 FROM python:$PYTHON_BASE
 SHELL ["bash", "-e", "-x", "-o", "pipefail", "-c"]
@@ -84,6 +88,7 @@ ENV NEURON_MODULE_OPTIONS="-nogui -NSTACK 100000 -NFRAME 10000"
 ENV BLUECELLULAB_MOD_PRECEDENCE=circuit
 
 COPY --chown=app:app --from=builder /app/.venv/ .venv
+COPY --chown=app:app --from=builder /app/build/ ./build
 COPY --chown=app:app docker-worker-cmd.sh ./docker-cmd.sh
 COPY --chown=app:app app/ ./app
 

@@ -57,6 +57,11 @@ class TestAdminRoutes(unittest.TestCase):
                 "Morphology pack cache cleanup started",
             ),
             ("lfp-summary", CacheKind.LFP_SUMMARY, "Lfp summary cache cleanup started"),
+            (
+                "spiny-morphology-pack",
+                CacheKind.SPINY_MORPHOLOGY_PACK,
+                "Spiny morphology pack cache cleanup started",
+            ),
         ]
 
         for endpoint, kind, message in cases:
