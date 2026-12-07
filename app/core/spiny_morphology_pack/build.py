@@ -342,5 +342,6 @@ def _write(
     return Pack(b"".join((header, text, body)), parts)
 
 
-def build_spiny_morphology_pack_file(h5_path: Path) -> Pack:
-    return build_spiny_morphology_pack(read_source(h5_path))
+def build_spiny_morphology_pack_file(h5_path: Path, *, max_bytes: int) -> Pack:
+    """The pack of the H5 file, whose data may take `max_bytes` in memory as read."""
+    return build_spiny_morphology_pack(read_source(h5_path, max_bytes=max_bytes))

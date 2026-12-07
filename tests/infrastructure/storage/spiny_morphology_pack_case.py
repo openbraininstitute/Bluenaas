@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import fakeredis
 from entitysdk.common import ProjectContext
-from entitysdk.types import AssetLabel
+from entitysdk.types import AssetLabel, AssetStatus
 from rq import Queue
 from rq.job import Job, JobStatus
 
@@ -22,13 +22,14 @@ from tests.infrastructure.storage.fake_redis import FakeRedisTestCase
 MB = 2**20
 
 
-def spines_asset_of(size: int = 10 * MB):
+def spines_asset_of(size: int = 10 * MB, status: AssetStatus | None = AssetStatus.created):
     return SimpleNamespace(
         id=uuid4(),
         label=AssetLabel.morphology_with_spines,
         is_directory=False,
         size=size,
         sha256_digest="ab" * 32,
+        status=status,
     )
 
 

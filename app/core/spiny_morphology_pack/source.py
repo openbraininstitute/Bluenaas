@@ -2,6 +2,11 @@
 
 The file is user data: every count and offset is checked before it is used. It is read with h5py,
 not morph-spines, whose validation refuses spine types that files hold (`irregular`).
+
+Only what is stored in the file itself is read: no link, which h5py would follow to another file
+or path, and no dataset stored in other files or made of others' (virtual), which would read the
+worker's own files into the pack. The size a dataset declares is held to a budget before it is
+read, as a file of a few KB can declare any size, and a compressed one expands.
 """
 
 from dataclasses import dataclass
@@ -14,6 +19,16 @@ import numpy as np
 
 class InvalidSourceError(Exception):
     """A file that is not a morphology with spines this builder can read: why is the message."""
+
+
+class SourceTooLargeError(Exception):
+    """A file whose data, uncompressed, is over the budget the build was given: how much is the
+    message. Not an `InvalidSourceError`: a larger budget may read it.
+    """
+
+
+# What h5py raises reading a file that is broken, truncated, or not as this reader expects it
+_READ_ERRORS = (OSError, KeyError, ValueError, TypeError, UnicodeDecodeError)
 
 
 # Soma, in the section types of H5v1
@@ -65,32 +80,69 @@ def _fail(message: str) -> NoReturn:
     raise InvalidSourceError(message)
 
 
-def _group(parent: h5py.Group, name: str) -> h5py.Group:
-    item = parent.get(name)
-    if not isinstance(item, h5py.Group):
-        _fail(f"`{parent.name}/{name}` is missing")
+@dataclass
+class _Budget:
+    """The bytes of data the file may still be read into."""
+
+    left: int
+
+    def take(self, item: h5py.Dataset, itemsize: int) -> None:
+        # None only for a dataset of no dataspace, refused before
+        size = (item.size or 0) * itemsize
+        if size > self.left:
+            raise SourceTooLargeError(
+                f"`{item.name}` takes {size} bytes in memory, over what is left of the budget,"
+                f" {self.left}"
+            )
+        self.left -= size
+
+
+def _item[T: (h5py.Group, h5py.Dataset)](parent: h5py.Group, name: str, kind: type[T]) -> T:
+    """The `kind` named `name` in `parent`, if it is stored in this file."""
+    path = f"{(parent.name or '').rstrip('/')}/{name}"
+    link = parent.get(name, getlink=True)
+    if link is None:
+        _fail(f"`{path}` is missing")
+    if not isinstance(link, h5py.HardLink):
+        _fail(f"`{path}` is a link, which is not read")
+    item = parent[name]
+    if not isinstance(item, kind):
+        _fail(f"`{path}` is missing")
+    if isinstance(item, h5py.Dataset) and (item.is_virtual or item.external):
+        _fail(f"`{item.name}` is stored outside the file")
     return item
 
 
-def _dataset(parent: h5py.Group, name: str, dtype=None, columns: int | None = None) -> np.ndarray:
-    item = parent.get(name)
-    if not isinstance(item, h5py.Dataset):
-        _fail(f"`{parent.name}/{name}` is missing")
+def _group(parent: h5py.Group, name: str) -> h5py.Group:
+    return _item(parent, name, h5py.Group)
+
+
+def _dataset(
+    parent: h5py.Group, name: str, budget: _Budget, dtype=None, columns: int | None = None
+) -> np.ndarray:
+    item = _item(parent, name, h5py.Dataset)
     shape = item.shape
+    if shape is None:
+        _fail(f"`{item.name}` holds nothing")
     if columns is None and len(shape) != 1 or columns is not None and shape[1:] != (columns,):
         _fail(f"`{item.name}` has the shape {shape}")
     if item.dtype.kind not in "fiu":
         _fail(f"`{item.name}` holds {item.dtype}, not numbers")
     if dtype is not None and np.dtype(dtype).kind in "iu" and item.dtype.kind == "f":
         _fail(f"`{item.name}` holds {item.dtype}, not whole numbers")
+    # As read, or as converted where that is larger
+    budget.take(item, max(item.dtype.itemsize, 0 if dtype is None else np.dtype(dtype).itemsize))
     values = np.asarray(item[()])
     return values if dtype is None else values.astype(dtype, copy=False)
 
 
-def _text(parent: h5py.Group, name: str) -> list[str]:
-    item = parent.get(name)
-    if not isinstance(item, h5py.Dataset) or len(item.shape) != 1:
-        _fail(f"`{parent.name}/{name}` is missing")
+def _text(parent: h5py.Group, name: str, budget: _Budget, length: int) -> list[str]:
+    item = _item(parent, name, h5py.Dataset)
+    if item.shape is None or len(item.shape) != 1:
+        _fail(f"`{item.name}` has the shape {item.shape}")
+    if item.shape[0] != length:
+        _fail("The spine table and the spine meshes count different spines")
+    budget.take(item, item.dtype.itemsize)
     return [v.decode() if isinstance(v, bytes) else str(v) for v in item[()]]
 
 
@@ -133,35 +185,45 @@ def _split(source_offsets: np.ndarray, values: np.ndarray, triangle_offsets: np.
     return neck_start, neck_end, head_end, has_split
 
 
-def read_source(path: Path) -> Source:
+def read_source(path: Path, *, max_bytes: int) -> Source:
+    """The file read and checked, its data taking at most `max_bytes` in memory as read: else
+    `SourceTooLargeError`.
+    """
     if not h5py.is_hdf5(path):
         _fail("The file is not HDF5")
-    with h5py.File(path, "r") as f:
-        names = list(_group(f, "morphology").keys())
-        if len(names) != 1:
-            _fail(f"The file holds {len(names)} neurons, not one")
-        name = names[0]
+    budget = _Budget(max_bytes)
+    try:
+        with h5py.File(path, "r") as f:
+            names = list(_group(f, "morphology").keys())
+            if len(names) != 1:
+                _fail(f"The file holds {len(names)} neurons, not one")
+            name = names[0]
 
-        morphology = _group(_group(f, "morphology"), name)
-        points = _dataset(morphology, "points", np.float32, 4)
-        structure = _dataset(morphology, "structure", np.int32, 3)
-        soma = _group(_group(_group(f, "soma"), "meshes"), name)
-        soma_vertices = _dataset(soma, "vertices", np.float32, 3)
-        soma_triangles = _dataset(soma, "triangles", np.int64, 3)
-        meshes = _group(_group(_group(f, "spines"), "meshes"), name)
-        vertices = _dataset(meshes, "vertices", np.float32, 3)
-        # Read as they are stored, mostly u32: a copy in i64 is the build's largest array
-        triangles = _dataset(meshes, "triangles", None, 3)
-        offsets = _dataset(meshes, "offsets", np.int64, 3)
-        head_neck = _dataset(meshes, "head_neck_values", np.int64)
-        edge_group = _group(_group(f, "edges"), name)
-        edges = {column: _dataset(edge_group, column, np.float64) for column in EDGE_COLUMNS}
-        types = _text(edge_group, "spine_type")
+            morphology = _group(_group(f, "morphology"), name)
+            points = _dataset(morphology, "points", budget, np.float32, 4)
+            structure = _dataset(morphology, "structure", budget, np.int32, 3)
+            soma = _group(_group(_group(f, "soma"), "meshes"), name)
+            soma_vertices = _dataset(soma, "vertices", budget, np.float32, 3)
+            soma_triangles = _dataset(soma, "triangles", budget, np.int64, 3)
+            meshes = _group(_group(_group(f, "spines"), "meshes"), name)
+            vertices = _dataset(meshes, "vertices", budget, np.float32, 3)
+            # Read as they are stored, mostly u32: a copy in i64 is the build's largest array
+            triangles = _dataset(meshes, "triangles", budget, None, 3)
+            offsets = _dataset(meshes, "offsets", budget, np.int64, 3)
+            head_neck = _dataset(meshes, "head_neck_values", budget, np.int64)
+            spines = len(offsets) - 1
+            if spines < 1:
+                _fail("The file holds no spines")
+            edge_group = _group(_group(f, "edges"), name)
+            edges = {
+                column: _dataset(edge_group, column, budget, np.float64) for column in EDGE_COLUMNS
+            }
+            types = _text(edge_group, "spine_type", budget, spines)
+    except _READ_ERRORS as ex:
+        # Only of the reading: a fault of the build after it is no reason to refuse the file
+        raise InvalidSourceError(f"The file can't be read: {type(ex).__name__}: {ex}") from ex
 
-    spines = len(offsets) - 1
-    if spines < 1:
-        _fail("The file holds no spines")
-    if any(len(values) != spines for values in edges.values()) or len(types) != spines:
+    if any(len(values) != spines for values in edges.values()):
         _fail("The spine table and the spine meshes count different spines")
     if len(structure) < 2 or len(points) < 1:
         _fail("The morphology has no sections")

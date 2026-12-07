@@ -18,8 +18,16 @@ built from the cell morphology's `morphology_with_spines` asset, an H5 file. The
 Both check, with the user's token, that the user may read the morphology. A viewer sends many
 range requests, so the answer is kept for 60 seconds per token, project and morphology.
 
-A morphology without that asset, or with one over 2 GiB, is refused without a build. A file the
-builder can't read is refused once its build has run (`invalid_file`).
+A morphology without that asset, or with one over 2 GiB, is refused without a build; an asset still
+uploading is taken as none. A file the builder can't read is refused once its build has run
+(`invalid_file`): one that is not HDF5, is broken, or holds a link or a dataset stored outside it,
+which h5py would follow to another file. A file over 2 GiB, or whose data takes more than 6 GiB in
+memory as read, is refused once its build has run (`too_large`): the size entitycore gives may not
+be the file's, and a compressed file expands.
+
+A build whose download is refused the file with the user's token (401 or 403: the token expired in
+the queue, or the user may not read the file) leaves nothing, so as not to keep the pack from
+everyone. That user is answered `failed`, and not queued another build, for 10 minutes.
 
 ## Cache
 
@@ -37,7 +45,10 @@ cleared, like the others, with `DELETE /admin/cache/spiny-morphology-pack`.
 
 ## Queue
 
-Files up to 300 MiB are built on `low`, larger ones on `4cpu-16gb`. On one core of an M4 Pro, a
+Files up to 300 MiB are built on `low`, larger ones on `4cpu-16gb`, by the size entitycore gives.
+The files are gzip-compressed, and the data read is more than the file: the sample of 282 MB holds
+487 MB. A build on `low` downloads at most 300 MiB and reads at most 600 MiB of data: past either,
+it is moved to `4cpu-16gb`, where the limits are 2 GiB and 6 GiB. On one core of an M4 Pro, a
 file of 282 MB builds in 13.6 s, peaks at 0.72 GB of memory and gives a pack of 38.5 MB; one of
 2.13 GB builds in 108 s, peaks at 4.79 GB and gives a pack of 283 MB. Memory peaks while the H5 is
 read, then stays flat.

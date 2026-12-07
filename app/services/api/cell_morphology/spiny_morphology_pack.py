@@ -5,7 +5,7 @@ from uuid import UUID
 from entitysdk.common import ProjectContext
 from entitysdk.models import CellMorphology
 from entitysdk.models.asset import Asset
-from entitysdk.types import AssetLabel
+from entitysdk.types import AssetLabel, AssetStatus
 from fastapi.responses import FileResponse
 from rq.job import JobStatus
 
@@ -30,6 +30,7 @@ from app.infrastructure.storage.spiny_morphology_pack import (
     pack_dir,
     read_no_pack_reason,
     read_pack_info,
+    was_refused_build,
 )
 from app.services.api.entitycore import get_entity_or_not_found, user_client
 from app.utils.asyncio import run_async
@@ -54,6 +55,9 @@ def _get_spines_asset(
 ) -> Asset | None:
     """The morphology's asset of its spines, None if it has none, as the user may see it. The
     cache is shared by everyone, so it is only read for a morphology the user has access to.
+
+    An asset still uploading is taken as none: its build would read a file not all there and fail
+    for everyone, for a day.
     """
     key = user_key(auth.access_token, project_context, morphology_id)
     if found := access_found.get(key):
@@ -68,7 +72,9 @@ def _get_spines_asset(
         (
             a
             for a in morphology.assets or []
-            if a.label == AssetLabel.morphology_with_spines and not a.is_directory
+            if a.label == AssetLabel.morphology_with_spines
+            and not a.is_directory
+            and a.status != AssetStatus.uploading
         ),
         None,
     )
@@ -94,6 +100,7 @@ def _get_or_build_pack(
     morphology_id: UUID,
     asset: Asset | None,
     *,
+    user: str,
     access_token: str,
     project_context: ProjectContext,
 ) -> SpinyMorphologyPackStatus:
@@ -128,8 +135,9 @@ def _get_or_build_pack(
     if status := _status_in_cache(epoch, asset.id):
         return status
 
-    # A failed job is kept for a day, and only then is the pack built again
-    if failed:
+    # A failed job is kept for a day, and only then is the pack built again. A build this user's
+    # token was refused the file is not queued again for them for a while, which each poll would.
+    if failed or was_refused_build(epoch, asset.id, user):
         return SpinyMorphologyPackStatus(state=SpinyMorphologyPackState.FAILED)
 
     enqueue_build(
@@ -137,6 +145,7 @@ def _get_or_build_pack(
         epoch=epoch,
         morphology_id=morphology_id,
         asset_id=asset.id,
+        user=user,
         access_token=access_token,
         project_context=project_context,
     )
@@ -156,7 +165,11 @@ async def get_spiny_morphology_pack_status(
     def status() -> SpinyMorphologyPackStatus:
         asset = _get_spines_asset(morphology_id, auth=auth, project_context=project_context)
         return _get_or_build_pack(
-            morphology_id, asset, access_token=auth.access_token, project_context=project_context
+            morphology_id,
+            asset,
+            user=auth.decoded_token.sub,
+            access_token=auth.access_token,
+            project_context=project_context,
         )
 
     return await run_async(status)

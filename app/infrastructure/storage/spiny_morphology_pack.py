@@ -48,10 +48,21 @@ SMALL_SOURCE_BYTES = 300 * 2**20
 # No pack is built of a larger file
 MAX_SOURCE_BYTES = 2 * 2**30
 
+# The most bytes a build's file may be read into, as h5py reads it, by queue. Files are
+# gzip-compressed: the sample of 282 MB holds 487 MB of data and peaks at 0.72 GB, 1.5 times its
+# data. A file at the limit of `low` holding as much would peak near 0.9 GB; `4cpu-16gb` allows
+# three times a 2 GiB file, about 9 GB at the peak.
+SMALL_SOURCE_DATA_BYTES = 2 * SMALL_SOURCE_BYTES
+MAX_SOURCE_DATA_BYTES = 3 * MAX_SOURCE_BYTES
+
 BUILD_QUEUES = (JobQueue.LOW, JobQueue.CPU4_MEM16)
 
 # A build that failed after its retry is not tried again for this long
 FAILED_BUILD_TTL = 24 * 60 * 60
+
+# A user whose build was refused the file is not queued another for this long: its token had expired
+# in the queue, or they may not read the file, and each poll would queue one again
+REFUSED_BUILD_TTL = 10 * 60
 
 # How long a request that queues a build keeps the others from queueing the same one, at most
 ENQUEUE_GUARD_SECONDS = 10
@@ -121,6 +132,32 @@ def build_queue(source_bytes: int) -> JobQueue:
     return JobQueue.LOW if source_bytes <= SMALL_SOURCE_BYTES else JobQueue.CPU4_MEM16
 
 
+def download_limit(queue: JobQueue) -> int:
+    """The most bytes a build on the queue downloads: the size entitycore gives may not be the
+    file's.
+    """
+    return SMALL_SOURCE_BYTES if queue == JobQueue.LOW else MAX_SOURCE_BYTES
+
+
+def data_limit(queue: JobQueue) -> int:
+    """The most bytes the file of a build on the queue may be read into: a compressed file
+    expands, and one of a few KB can declare any size.
+    """
+    return SMALL_SOURCE_DATA_BYTES if queue == JobQueue.LOW else MAX_SOURCE_DATA_BYTES
+
+
+def _refused_key(epoch: str, asset_id: UUID, user: str) -> str:
+    return f"spiny-morphology-pack:refused:{epoch}:{asset_id}:{user}"
+
+
+def note_refused_build(epoch: str, asset_id: UUID, user: str) -> None:
+    redis_client.set(_refused_key(epoch, asset_id, user), 1, ex=REFUSED_BUILD_TTL)
+
+
+def was_refused_build(epoch: str, asset_id: UUID, user: str) -> bool:
+    return bool(redis_client.exists(_refused_key(epoch, asset_id, user)))
+
+
 def build_job_id(epoch: str, asset_id: UUID, queue: JobQueue) -> str:
     return (
         f"spiny-morphology-pack-{epoch}-v{SPINY_MORPHOLOGY_PACK_VERSION}-{asset_id}-{queue.value}"
@@ -154,11 +191,13 @@ def enqueue_build(
     epoch: str,
     morphology_id: UUID,
     asset_id: UUID,
+    user: str,
     access_token: str,
     project_context: ProjectContext,
 ) -> Job | None:
-    """Queue the build of the pack of the morphology's asset, unless a job of the same id is
-    already queued or running. Returns the job queued, None if there was one already.
+    """Queue the build of the pack of the morphology's asset for the user, by their token's
+    subject, unless a job of the same id is already queued or running. Returns the job queued, None
+    if there was one already.
     """
     rq_queue = get_queue(queue)
     job_id = build_job_id(epoch, asset_id, queue)
@@ -187,6 +226,8 @@ def enqueue_build(
                 "asset_id": asset_id,
                 "version": SPINY_MORPHOLOGY_PACK_VERSION,
                 "epoch": epoch,
+                "queue": queue.value,
+                "user": user,
                 "access_token": access_token,
                 "project_context": project_context,
             },

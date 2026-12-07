@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from entitysdk.common import ProjectContext
-from entitysdk.types import AssetLabel
+from entitysdk.types import AssetLabel, AssetStatus
 from rq.job import JobStatus
 
 from app.constants import DIR_LOCK_FILE_NAME, MAX_JOB_TIMEOUT, READY_MARKER_FILE_NAME
@@ -28,6 +28,7 @@ from app.infrastructure.storage.spiny_morphology_pack import (
     PACK_FILE_NAME,
     PackInfo,
     build_job_id,
+    note_refused_build,
     pack_dir,
     write_no_pack,
     write_pack_info,
@@ -42,9 +43,10 @@ from tests.infrastructure.storage.spiny_morphology_pack_case import (
 PARTS = {"morphology": [0, 4], "view": [4, 8], "full": [8, 10]}
 
 
-def auth_of(token: str = "token", expires_in: float = 3600):
+def auth_of(token: str = "token", expires_in: float = 3600, sub: str = "user"):
     return SimpleNamespace(
-        access_token=token, decoded_token=SimpleNamespace(exp=int(time.time() + expires_in))
+        access_token=token,
+        decoded_token=SimpleNamespace(exp=int(time.time() + expires_in), sub=sub),
     )
 
 
@@ -72,13 +74,14 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
         super().setUp()
         self.morphology_id = uuid4()
 
-    def status_of(self, asset):
+    def status_of(self, asset, user: str = "user"):
         # In a thread, as the route runs it
         with ThreadPoolExecutor(1) as pool:
             return pool.submit(
                 service._get_or_build_pack,
                 self.morphology_id,
                 asset,
+                user=user,
                 access_token="token",
                 project_context=self.project_context,
             ).result()
@@ -163,6 +166,8 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
                 "asset_id": asset.id,
                 "version": SPINY_MORPHOLOGY_PACK_VERSION,
                 "epoch": self.epoch(),
+                "queue": "low",
+                "user": "user",
                 "access_token": "token",
                 "project_context": self.project_context,
             },
@@ -208,6 +213,30 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
 
         self.assertEqual(self.status_of(asset).state, SpinyMorphologyPackState.BUILDING)
         self.assertEqual(self.job_of(asset, JobQueue.LOW).get_status(), JobStatus.QUEUED)
+
+    def test_a_user_whose_build_was_refused_the_file_is_failed_without_a_job(self):
+        asset = spines_asset_of()
+        note_refused_build(self.epoch(), asset.id, "user")
+
+        status = self.status_of(asset)
+
+        self.assertEqual(status.state, SpinyMorphologyPackState.FAILED)
+        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+
+        # Not the others
+        self.assertEqual(
+            self.status_of(asset, user="another").state, SpinyMorphologyPackState.BUILDING
+        )
+        job = self.job_of(asset, JobQueue.LOW)
+        self.assertEqual(job.kwargs["user"], "another")
+
+    def test_a_refusal_is_kept_for_ten_minutes(self):
+        asset = spines_asset_of()
+        note_refused_build(self.epoch(), asset.id, "user")
+
+        (key,) = self.redis.keys("spiny-morphology-pack:refused:*")
+        self.assertEqual(self.redis.ttl(key), storage.REFUSED_BUILD_TTL)
+        self.assertEqual(storage.REFUSED_BUILD_TTL, 600)
 
     def test_a_dead_build_is_retried_once_then_failed_for_a_day(self):
         asset = spines_asset_of()
@@ -329,6 +358,16 @@ class TestGetSpinesAsset(SpinyMorphologyPackTestCase):
         )
 
     def test_the_asset_labelled_morphology_with_spines(self):
+        self.assertIs(self.get(), self.asset)
+
+    def test_an_asset_still_uploading_is_none(self):
+        self.asset.status = AssetStatus.uploading
+
+        self.assertIsNone(self.get())
+
+    def test_an_asset_without_a_status_is_taken(self):
+        self.asset.status = None
+
         self.assertIs(self.get(), self.asset)
 
     def test_none_without_one(self):

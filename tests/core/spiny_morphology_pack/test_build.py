@@ -39,7 +39,9 @@ HELD = {
 @pytest.fixture(scope="module")
 def built():
     with tempfile.TemporaryDirectory() as name:
-        return build_spiny_morphology_pack_file(write_h5(Path(name) / "spines.h5", datasets()))
+        return build_spiny_morphology_pack_file(
+            write_h5(Path(name) / "spines.h5", datasets()), max_bytes=2**30
+        )
 
 
 @pytest.fixture(scope="module")
@@ -253,7 +255,9 @@ def test_spines_without_triangles_and_a_soma_without_any(tmp_path):
     found[f"soma/meshes/{NEURON}/triangles"] = np.zeros((0, 3), dtype=np.int64)
 
     built = read_pack(
-        build_spiny_morphology_pack_file(write_h5(tmp_path / "spines.h5", found)).data
+        build_spiny_morphology_pack_file(
+            write_h5(tmp_path / "spines.h5", found), max_bytes=2**30
+        ).data
     )
 
     assert built.index["soma"] == {"triangles": 0, "codec": CODEC_RAW}

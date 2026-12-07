@@ -1,10 +1,15 @@
 import tempfile
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 
-from app.core.spiny_morphology_pack.source import InvalidSourceError, read_source
+from app.core.spiny_morphology_pack.source import (
+    InvalidSourceError,
+    SourceTooLargeError,
+    read_source,
+)
 from tests.core.spiny_morphology_pack.utils import BOX_CUTS, NEURON, datasets, spines, write_h5
 
 
@@ -14,8 +19,12 @@ def directory():
         yield Path(name)
 
 
+# More than the tiny file's data takes
+BUDGET = 2**20
+
+
 def test_reads_the_file(directory):
-    source = read_source(write_h5(directory / "spines.h5", datasets()))
+    source = read_source(write_h5(directory / "spines.h5", datasets()), max_bytes=BUDGET)
 
     assert source.neuron == NEURON
     assert source.spines == 3
@@ -85,6 +94,14 @@ def _soma_triangles_in_floats(found):
     found[f"soma/meshes/{NEURON}/triangles"] = triangles.astype(np.float32)
 
 
+def _spine_type_too_short(found):
+    found[f"edges/{NEURON}/spine_type"] = found[f"edges/{NEURON}/spine_type"][:2]
+
+
+def _spine_type_not_utf8(found):
+    found[f"edges/{NEURON}/spine_type"] = np.array([b"\xff", b"thin", b"thin"])
+
+
 def _first_section_not_the_soma(found):
     structure = found[f"morphology/{NEURON}/structure"].copy()
     structure[0, 1] = 3
@@ -108,13 +125,15 @@ def _first_section_not_the_soma(found):
         (_section_not_whole, "section or segment is not a whole number"),
         (_soma_triangles_in_floats, "not whole numbers"),
         (_first_section_not_the_soma, "first section is not its soma"),
+        (_spine_type_too_short, "count different spines"),
+        (_spine_type_not_utf8, "can't be read: UnicodeDecodeError"),
     ],
 )
 def test_rejects_a_broken_file(directory, change, message):
     path = write_h5(directory / "spines.h5", _with(change))
 
     with pytest.raises(InvalidSourceError, match=message):
-        read_source(path)
+        read_source(path, max_bytes=BUDGET)
 
 
 def test_rejects_a_file_that_is_not_hdf5(directory):
@@ -122,4 +141,111 @@ def test_rejects_a_file_that_is_not_hdf5(directory):
     path.write_bytes(b"not an HDF5 file")
 
     with pytest.raises(InvalidSourceError, match="not HDF5"):
-        read_source(path)
+        read_source(path, max_bytes=BUDGET)
+
+
+POINTS = f"morphology/{NEURON}/points"
+
+
+def _write_without(path: Path, name: str) -> h5py.File:
+    """The file with every dataset but `name`, open to add it in another way."""
+    found = datasets()
+    del found[name]
+    write_h5(path, found)
+    return h5py.File(path, "a")
+
+
+def test_rejects_an_external_link(directory):
+    secret = write_h5(directory / "secret.h5", {"points": datasets()[POINTS]})
+    path = directory / "spines.h5"
+    with _write_without(path, POINTS) as f:
+        f[POINTS] = h5py.ExternalLink(str(secret), "/points")
+
+    with pytest.raises(InvalidSourceError, match="is a link"):
+        read_source(path, max_bytes=BUDGET)
+
+
+def test_rejects_a_soft_link_to_a_group(directory):
+    path = write_h5(directory / "spines.h5", datasets())
+    with h5py.File(path, "a") as f:
+        f.move("soma", "elsewhere")
+        f["soma"] = h5py.SoftLink("/elsewhere")
+
+    with pytest.raises(InvalidSourceError, match="`/soma` is a link"):
+        read_source(path, max_bytes=BUDGET)
+
+
+def test_rejects_a_dataset_stored_in_another_file(directory):
+    points = datasets()[POINTS]
+    raw = directory / "points.bin"
+    raw.write_bytes(points.tobytes())
+    path = directory / "spines.h5"
+    with _write_without(path, POINTS) as f:
+        f.create_dataset(
+            POINTS, shape=points.shape, dtype=points.dtype, external=[(str(raw), 0, points.nbytes)]
+        )
+
+    with pytest.raises(InvalidSourceError, match="stored outside the file"):
+        read_source(path, max_bytes=BUDGET)
+
+
+def test_rejects_a_virtual_dataset(directory):
+    points = datasets()[POINTS]
+    other = write_h5(directory / "other.h5", {"points": points})
+    path = directory / "spines.h5"
+    layout = h5py.VirtualLayout(shape=points.shape, dtype=points.dtype)
+    layout[:] = h5py.VirtualSource(str(other), "points", shape=points.shape)
+    with _write_without(path, POINTS) as f:
+        f.create_virtual_dataset(POINTS, layout)
+
+    with pytest.raises(InvalidSourceError, match="stored outside the file"):
+        read_source(path, max_bytes=BUDGET)
+
+
+def test_a_declared_size_over_the_budget_is_not_read(directory):
+    path = directory / "spines.h5"
+    with _write_without(path, POINTS) as f:
+        # Chunked and never written: a few KB on disk, 192 GiB read
+        f.create_dataset(POINTS, shape=(2**34, 4), dtype=np.float32, chunks=(1024, 4))
+    assert path.stat().st_size < BUDGET
+
+    with pytest.raises(SourceTooLargeError, match=f"`/{POINTS}` takes {2**34 * 16} bytes"):
+        read_source(path, max_bytes=BUDGET)
+
+
+def test_the_budget_counts_every_dataset(directory):
+    path = write_h5(directory / "spines.h5", datasets())
+
+    with pytest.raises(SourceTooLargeError):
+        read_source(path, max_bytes=1_000)
+
+
+def test_a_dataset_is_counted_at_the_size_it_is_converted_to(directory):
+    found = datasets()
+    found[POINTS] = found[POINTS].astype(np.float16)
+    path = write_h5(directory / "spines.h5", found)
+    # As float32, it alone is over this
+    budget = found[POINTS].size * 4 - 1
+
+    with pytest.raises(SourceTooLargeError, match=f"`/{POINTS}` takes {found[POINTS].size * 4}"):
+        read_source(path, max_bytes=budget)
+
+
+def test_rejects_a_truncated_file(directory):
+    path = write_h5(directory / "spines.h5", datasets())
+    data = path.read_bytes()
+    path.write_bytes(data[: len(data) // 2])
+
+    with pytest.raises(InvalidSourceError, match="can't be read"):
+        read_source(path, max_bytes=BUDGET)
+
+
+def test_reads_a_compressed_file_by_the_size_of_its_data(directory):
+    found = datasets()
+    path = directory / "spines.h5"
+    with h5py.File(path, "w") as f:
+        for name, values in found.items():
+            f.create_dataset(name, data=values, compression="gzip")
+    data = sum(v.nbytes for v in found.values())
+
+    assert read_source(path, max_bytes=2 * data).spines == 3

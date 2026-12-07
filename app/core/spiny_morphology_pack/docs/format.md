@@ -72,7 +72,9 @@ A spine's mesh is in its own frame, with +Y along its axis. It is placed by rota
 
 A Draco mesh, edgebreaker, compression level 5. Positions are quantized to steps of at most 1 nm;
 normals, where there are any, to `levels.view.normalBits` bits. Draco drops triangles whose
-corners fall on one quantized point, and nothing else.
+corners fall on one quantized point, and nothing else. The index's triangle counts
+(`soma.triangles`, `levels.*.triangles`) are those encoded, before Draco drops any: a viewer may
+decode a few fewer, and should size buffers from what it decodes.
 
 ### Raw
 
