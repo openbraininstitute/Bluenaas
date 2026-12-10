@@ -43,6 +43,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     debug=True,
     title=settings.APP_NAME,
+    version=settings.APP_VERSION or "0.1.0",
     openapi_url=f"{settings.BASE_PATH}/openapi.json",
     docs_url=f"{settings.BASE_PATH}/docs",
     lifespan=lifespan,

@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal, Self, TypeGuard, get_args
 
 from dotenv import load_dotenv
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_core import Url
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     LOG_LEVEL_LIBS: str = "WARNING"
     LOG_SHOW_CID: bool = True
     LOG_SHOW_SOURCE: bool = True
+
+    @field_validator("APP_VERSION", "COMMIT_SHA", mode="before")
+    @classmethod
+    def empty_to_none(cls, value: str | None) -> str | None:
+        """A Docker build without the build arg sets the variable to "": treat it as unset."""
+        return (value.strip() or None) if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def validate_accounting_config(self) -> Self:

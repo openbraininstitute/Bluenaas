@@ -2,8 +2,14 @@ SHELL := /bin/bash
 
 export ENVIRONMENT ?= dev
 export APP_NAME := single-cell-simulator
-export APP_VERSION := $(shell git describe --abbrev --dirty --always --tags)
-export COMMIT_SHA := $(shell git rev-parse HEAD)
+# A value from the environment wins (APP_VERSION=... make publish); else git, run once (:=).
+ifndef APP_VERSION
+APP_VERSION := $(shell git describe --abbrev --dirty --always --tags)
+endif
+ifndef COMMIT_SHA
+COMMIT_SHA := $(shell git rev-parse HEAD)
+endif
+export APP_VERSION COMMIT_SHA
 export IMAGE_NAME ?= $(APP_NAME)
 export IMAGE_TAG_SUFFIX ?= staging
 # export IMAGE_TAG_ALIAS := latest

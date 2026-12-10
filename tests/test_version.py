@@ -30,6 +30,16 @@ class TestVersion(unittest.TestCase):
             },
         )
 
+    @patch.dict(os.environ, {"APP_VERSION": "", "COMMIT_SHA": ""})
+    def test_empty_build_values_are_none(self):
+        """A Docker build without build args sets the variables to ""."""
+        from app.config.settings import Settings
+
+        fresh = Settings()
+
+        self.assertIsNone(fresh.APP_VERSION)
+        self.assertIsNone(fresh.COMMIT_SHA)
+
 
 if __name__ == "__main__":
     unittest.main()
