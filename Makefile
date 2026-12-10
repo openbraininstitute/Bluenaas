@@ -2,8 +2,8 @@ SHELL := /bin/bash
 
 export ENVIRONMENT ?= dev
 export APP_NAME := single-cell-simulator
-# export APP_VERSION := $(shell git describe --abbrev --dirty --always --tags)
-# export COMMIT_SHA := $(shell git rev-parse HEAD)
+export APP_VERSION := $(shell git describe --abbrev --dirty --always --tags)
+export COMMIT_SHA := $(shell git rev-parse HEAD)
 export IMAGE_NAME ?= $(APP_NAME)
 export IMAGE_TAG_SUFFIX ?= staging
 # export IMAGE_TAG_ALIAS := latest

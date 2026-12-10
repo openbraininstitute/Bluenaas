@@ -97,6 +97,15 @@ def health() -> str:
     return "OK"
 
 
+@base_router.get("/version")
+def version() -> dict:
+    return {
+        "app_name": settings.APP_NAME,
+        "app_version": settings.APP_VERSION,
+        "commit_sha": settings.COMMIT_SHA,
+    }
+
+
 base_router.include_router(admin_router)
 base_router.include_router(circuit_router)
 base_router.include_router(simulation_result_router)

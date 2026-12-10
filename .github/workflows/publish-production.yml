@@ -119,4 +119,6 @@ jobs:
           tags: ${{ env.IMAGE_NAME }}:${{ matrix.image_name }}-${{ needs.determine_tag.outputs.new_tag }}
           build-args: |
             ENVIRONMENT=${{ env.ENVIRONMENT }}
+            APP_VERSION=${{ needs.determine_tag.outputs.new_tag }}
+            COMMIT_SHA=${{ github.sha }}
           secrets: ${{ matrix.codeartifact && format('CODEARTIFACT_TOKEN={0}', env.CODEARTIFACT_TOKEN) || '' }}
