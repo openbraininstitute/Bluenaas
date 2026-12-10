@@ -7,6 +7,8 @@ services:
       args:
         - ENVIRONMENT
         - IMAGE_TAG_SUFFIX
+        - APP_VERSION
+        - COMMIT_SHA
         - HOST_UID=${UID}
         - HOST_GID=${GID}
       platforms:

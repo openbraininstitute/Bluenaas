@@ -43,6 +43,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     debug=True,
     title=settings.APP_NAME,
+    version=settings.APP_VERSION or "0.1.0",
     openapi_url=f"{settings.BASE_PATH}/openapi.json",
     docs_url=f"{settings.BASE_PATH}/docs",
     lifespan=lifespan,
@@ -95,6 +96,15 @@ def root() -> str:
 @base_router.get("/health")
 def health() -> str:
     return "OK"
+
+
+@base_router.get("/version")
+def version() -> dict:
+    return {
+        "app_name": settings.APP_NAME,
+        "app_version": settings.APP_VERSION,
+        "commit_sha": settings.COMMIT_SHA,
+    }
 
 
 base_router.include_router(admin_router)
