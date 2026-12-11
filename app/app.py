@@ -16,6 +16,7 @@ from app.infrastructure.metrics import metrics_service
 from app.logging import setup_logging
 from app.middleware.request_id import add_request_id_middleware
 from app.routes.admin import router as admin_router
+from app.routes.cell_morphology import router as cell_morphology_router
 from app.routes.circuit import router as circuit_router
 from app.routes.ion_channel import router as ion_channel_router
 from app.routes.simulation_result import router as simulation_result_router
@@ -108,6 +109,7 @@ def version() -> dict:
 
 
 base_router.include_router(admin_router)
+base_router.include_router(cell_morphology_router)
 base_router.include_router(circuit_router)
 base_router.include_router(simulation_result_router)
 base_router.include_router(single_neuron_router)

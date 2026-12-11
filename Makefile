@@ -38,8 +38,16 @@ codeartifact-env:  ## Print exports for fetching private packages, use as: eval 
 		&& echo "export UV_INDEX_CODEARTIFACT_USERNAME=aws" \
 		&& echo "export UV_INDEX_CODEARTIFACT_PASSWORD=$$token"
 
-install:  ## Install dependencies into .venv
+install: simplifier  ## Install dependencies into .venv
 	uv sync --no-install-project --all-groups
+
+SIMPLIFIER_SOURCES := vendor/meshoptimizer/simplifier.cpp vendor/meshoptimizer/allocator.cpp
+
+build/libmeshopt_simplifier.so: $(SIMPLIFIER_SOURCES) vendor/meshoptimizer/meshoptimizer.h
+	mkdir -p build
+	c++ -O2 -DNDEBUG -fPIC -shared -ffp-contract=off -o $@ $(SIMPLIFIER_SOURCES)
+
+simplifier: build/libmeshopt_simplifier.so  ## Build meshoptimizer's simplifier for the spiny morphology pack
 
 compile-deps:  ## Create or update the lock file, without upgrading the version of the dependencies
 	uv lock
@@ -62,7 +70,7 @@ type-check: ## Run type checkers
 job-fn-reference-check:  ## Validate JobFn enum references
 	uv run python scripts/validate_job_fn_refs.py
 
-test:  ## Run unit tests
+test: simplifier  ## Run unit tests
 	@# -W flag suppresses "coroutine was never awaited" RuntimeWarnings emitted by
 	@# CPython's coroutine GC finalizer when mocked async dispatch returns unawaited
 	@# coroutines during test teardown. Python-level warnings.filterwarnings cannot

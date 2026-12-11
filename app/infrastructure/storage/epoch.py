@@ -34,6 +34,7 @@ class CacheKind(StrEnum):
     COMPILATION = "compilation"
     MORPHOLOGY_PACK = "morphology-pack"
     LFP_SUMMARY = "lfp-summary"
+    SPINY_MORPHOLOGY_PACK = "spiny-morphology-pack"
 
 
 # Not to be mistaken for a setting: the settings are read from environment variables named like
