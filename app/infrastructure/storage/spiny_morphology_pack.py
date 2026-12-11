@@ -43,7 +43,7 @@ PACK_INFO_FILE_NAME = "pack.json"
 NO_PACK_FILE_NAME = ".no-pack"
 
 # Files up to this size are built on `low`, in one worker's share of a shared task: one of 282 MB
-# peaks at 0.86 GB
+# peaks at 0.72 GB
 SMALL_SOURCE_BYTES = 300 * 2**20
 # No pack is built of a larger file
 MAX_SOURCE_BYTES = 2 * 2**30
@@ -57,12 +57,17 @@ MAX_SOURCE_DATA_BYTES = 3 * MAX_SOURCE_BYTES
 
 BUILD_QUEUES = (JobQueue.LOW, JobQueue.CPU4_MEM16)
 
-# A build that failed after its retry is not tried again for this long
-FAILED_BUILD_TTL = 24 * 60 * 60
+# A build that failed after its retry is not tried again for this long. Files that can't be read
+# are refused, so what fails here is mostly transient
+FAILED_BUILD_TTL = 60 * 60
 
 # A user whose build was refused the file is not queued another for this long: its token had expired
 # in the queue, or they may not read the file, and each poll would queue one again
 REFUSED_BUILD_TTL = 10 * 60
+
+# The next build of a pack whose build was refused the file, queued within this long, goes to the
+# front of its queue: it waited its turn already, and at the back a token could expire again
+WAITED_TTL = 60 * 60
 
 # How long a request that queues a build keeps the others from queueing the same one, at most
 ENQUEUE_GUARD_SECONDS = 10
@@ -150,8 +155,13 @@ def _refused_key(epoch: str, asset_id: UUID, user: str) -> str:
     return f"spiny-morphology-pack:refused:{epoch}:{asset_id}:{user}"
 
 
+def _waited_key(epoch: str, asset_id: UUID) -> str:
+    return f"spiny-morphology-pack:waited:{epoch}:{asset_id}"
+
+
 def note_refused_build(epoch: str, asset_id: UUID, user: str) -> None:
     redis_client.set(_refused_key(epoch, asset_id, user), 1, ex=REFUSED_BUILD_TTL)
+    redis_client.set(_waited_key(epoch, asset_id), 1, ex=WAITED_TTL)
 
 
 def was_refused_build(epoch: str, asset_id: UUID, user: str) -> bool:
@@ -197,7 +207,8 @@ def enqueue_build(
 ) -> Job | None:
     """Queue the build of the pack of the morphology's asset for the user, by their token's
     subject, unless a job of the same id is already queued or running. Returns the job queued, None
-    if there was one already.
+    if there was one already. It goes to the front of the queue if a build of the pack was refused
+    the file since `WAITED_TTL`.
     """
     rq_queue = get_queue(queue)
     job_id = build_job_id(epoch, asset_id, queue)
@@ -215,10 +226,12 @@ def enqueue_build(
             # Fields a new job does not set would be kept from the previous one
             previous.delete()
 
+        at_front = bool(redis_client.delete(_waited_key(epoch, asset_id)))
         return rq_queue.enqueue(
             JobFn.RUN_SPINY_MORPHOLOGY_PACK,
             job_id=job_id,
             unique=True,
+            at_front=at_front,
             # Else RQ describes the job by its call, the user's token included, and logs it
             description=f"Spiny morphology pack of {morphology_id}, asset {asset_id}",
             kwargs={

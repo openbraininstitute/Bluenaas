@@ -57,7 +57,7 @@ def _get_spines_asset(
     cache is shared by everyone, so it is only read for a morphology the user has access to.
 
     An asset still uploading is taken as none: its build would read a file not all there and fail
-    for everyone, for a day.
+    for everyone, for an hour.
     """
     key = user_key(auth.access_token, project_context, morphology_id)
     if found := access_found.get(key):
@@ -135,7 +135,7 @@ def _get_or_build_pack(
     if status := _status_in_cache(epoch, asset.id):
         return status
 
-    # A failed job is kept for a day, and only then is the pack built again. A build this user's
+    # A failed job is kept for an hour, and only then is the pack built again. A build this user's
     # token was refused the file is not queued again for them for a while, which each poll would.
     if failed or was_refused_build(epoch, asset.id, user):
         return SpinyMorphologyPackStatus(state=SpinyMorphologyPackState.FAILED)
@@ -192,7 +192,8 @@ def _pack_response(asset: Asset | None, sha256: str) -> FileResponse:
     return FileResponse(
         directory / PACK_FILE_NAME,
         media_type="application/octet-stream",
-        headers={"ETag": f'"{info.sha256}"'},
+        # The url names the sha256: its bytes never change
+        headers={"ETag": f'"{info.sha256}"', "Cache-Control": "private, max-age=86400, immutable"},
     )
 
 

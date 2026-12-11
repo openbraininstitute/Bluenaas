@@ -238,7 +238,37 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
         self.assertEqual(self.redis.ttl(key), storage.REFUSED_BUILD_TTL)
         self.assertEqual(storage.REFUSED_BUILD_TTL, 600)
 
-    def test_a_dead_build_is_retried_once_then_failed_for_a_day(self):
+    def test_the_build_after_a_refused_one_goes_to_the_front_once(self):
+        waiting = spines_asset_of()
+        self.status_of(waiting)
+        asset = spines_asset_of()
+        note_refused_build(self.epoch(), asset.id, "user")
+        (key,) = self.redis.keys("spiny-morphology-pack:waited:*")
+        self.assertEqual(self.redis.ttl(key), storage.WAITED_TTL)
+
+        self.assertEqual(
+            self.status_of(asset, user="another").state, SpinyMorphologyPackState.BUILDING
+        )
+
+        self.assertEqual(
+            self.queued_ids(JobQueue.LOW),
+            [
+                build_job_id(self.epoch(), asset.id, JobQueue.LOW),
+                build_job_id(self.epoch(), waiting.id, JobQueue.LOW),
+            ],
+        )
+        self.assertEqual(self.redis.keys("spiny-morphology-pack:waited:*"), [])
+
+        # A build queued again without a refusal waits its turn
+        get_queue(JobQueue.LOW).remove(self.job_of(asset, JobQueue.LOW))
+        self.job_of(asset, JobQueue.LOW).set_status(JobStatus.FINISHED)
+        self.status_of(asset, user="another")
+
+        self.assertEqual(
+            self.queued_ids(JobQueue.LOW)[-1], build_job_id(self.epoch(), asset.id, JobQueue.LOW)
+        )
+
+    def test_a_dead_build_is_retried_once_then_failed_for_an_hour(self):
         asset = spines_asset_of()
         self.status_of(asset)
         job = self.job_of(asset, JobQueue.LOW)
@@ -266,7 +296,7 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
         self.assertAlmostEqual(self.redis.ttl(job.key), FAILED_BUILD_TTL, delta=5)
         self.assertEqual(self.queued_ids(JobQueue.LOW), [])
 
-        # A day later, the failed job has expired
+        # An hour later, the failed job has expired
         self.redis.delete(job.key)
 
         self.assertEqual(self.status_of(asset).state, SpinyMorphologyPackState.BUILDING)
@@ -452,6 +482,7 @@ class TestPackFile(SpinyMorphologyPackTestCase):
 
         self.assertEqual(response.path, directory / PACK_FILE_NAME)
         self.assertEqual(response.headers["etag"], f'"{sha256}"')
+        self.assertEqual(response.headers["cache-control"], "private, max-age=86400, immutable")
         self.assertEqual(response.media_type, "application/octet-stream")
 
     def test_another_sha256_is_a_conflict(self):

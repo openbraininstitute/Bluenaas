@@ -27,7 +27,12 @@ be the file's, and a compressed file expands.
 
 A build whose download is refused the file with the user's token (401 or 403: the token expired in
 the queue, or the user may not read the file) leaves nothing, so as not to keep the pack from
-everyone. That user is answered `failed`, and not queued another build, for 10 minutes.
+everyone. That user is answered `failed`, and not queued another build, for 10 minutes. The next
+build of the pack, for any user within the hour, goes to the front of its queue: it waited its turn
+already, and at the back the token could expire again.
+
+A build that fails twice, its retry included, is answered `failed` to everyone for an hour, then
+queued again by the next request.
 
 ## Cache
 
