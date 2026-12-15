@@ -24,7 +24,7 @@ from uuid import UUID
 from loguru import logger
 from rq import Callback, Retry
 from rq.exceptions import DuplicateJobError
-from rq.job import Job, JobStatus
+from rq.job import Job
 
 from app.config.settings import settings
 from app.constants import DIR_LOCK_FILE_NAME, MAX_JOB_TIMEOUT, READY_MARKER_FILE_NAME
@@ -33,6 +33,12 @@ from app.domains.simulation_result.lfp_summary import GroupsUnavailable, NoSumma
 from app.infrastructure.redis import redis_client
 from app.infrastructure.rq import JobQueue, get_queue
 from app.infrastructure.storage import uuid_subpath, write_atomically
+from app.infrastructure.storage.build_outcome import (
+    BUILD_RESULT_TTL,
+    LIVE_STATUSES,
+    BuildOutcome,
+    outcome_in_files,
+)
 from app.infrastructure.storage.epoch import CacheKind, epoch_dir_name
 from app.job import JobFn
 
@@ -59,10 +65,6 @@ FAILED_BUILD_TTL = 60 * 60
 
 # How long a request that queues a build keeps the others from queueing the same one, at most
 ENQUEUE_GUARD_SECONDS = 10
-
-LIVE_STATUSES = frozenset(
-    {JobStatus.QUEUED, JobStatus.SCHEDULED, JobStatus.STARTED, JobStatus.DEFERRED}
-)
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,10 @@ def read_no_summary_reason(directory: Path) -> NoSummaryReason | None:
     except (OSError, ValueError, KeyError, TypeError):
         logger.warning(f"The no-summary marker in {directory} can't be read")
         return NoSummaryReason.UNREADABLE
+
+
+def read_outcome(directory: Path) -> BuildOutcome | None:
+    return outcome_in_files(directory, read_summary_info, read_no_summary_reason)
 
 
 def write_summary_info(directory: Path, info: SummaryInfo) -> None:
@@ -210,6 +216,7 @@ def enqueue_build(
             retry=Retry(max=1),
             on_failure=Callback(remove_build_leftovers),
             failure_ttl=FAILED_BUILD_TTL,
+            result_ttl=BUILD_RESULT_TTL,
             meta={"cid": cid_var.get()},
         )
     except DuplicateJobError:

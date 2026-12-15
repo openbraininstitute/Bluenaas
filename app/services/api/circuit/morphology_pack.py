@@ -1,3 +1,4 @@
+from functools import partial
 from http import HTTPStatus
 from uuid import UUID
 
@@ -5,7 +6,6 @@ from entitysdk.common import ProjectContext
 from entitysdk.models import Circuit
 from entitysdk.types import CircuitScale
 from fastapi.responses import FileResponse
-from rq.job import JobStatus
 
 from app.core.exceptions import AppError
 from app.domains.circuit.morphology_pack import (
@@ -14,18 +14,26 @@ from app.domains.circuit.morphology_pack import (
     NoPackReason,
 )
 from app.infrastructure.kc.auth import Auth
-from app.infrastructure.rq import JobQueue, clean_up_abandoned_jobs, get_queue
+from app.infrastructure.rq import JobQueue, clean_up_abandoned_jobs
+from app.infrastructure.storage.build_outcome import (
+    BuildOutcome,
+    Builds,
+    find_builds,
+    info_of,
+    reason_of,
+    unseen,
+)
 from app.infrastructure.storage.epoch import CacheKind, ensure_epoch, get_epoch
 from app.infrastructure.storage.morphology_pack import (
     BUILD_QUEUES,
-    LIVE_STATUSES,
     MAX_NEURONS,
     PACK_FILE_NAME,
     SMALL_BUILD_MAX_NEURONS,
+    PackInfo,
     build_job_id,
     enqueue_build,
     pack_dir,
-    read_no_pack_reason,
+    read_outcome,
     read_pack_info,
 )
 from app.services.api.entitycore import get_entity_or_not_found, user_client
@@ -44,15 +52,26 @@ def _get_circuit(circuit_id: UUID, *, auth: Auth, project_context: ProjectContex
     )
 
 
-def _status_in_cache(epoch: str, circuit_id: UUID) -> MorphologyPackStatus | None:
-    directory = pack_dir(epoch, circuit_id)
-    if info := read_pack_info(directory):
+def _status_of(outcome: BuildOutcome | None) -> MorphologyPackStatus | None:
+    if info := info_of(outcome, PackInfo):
         return MorphologyPackStatus(
             state=MorphologyPackState.READY, size=info.size, sha256=info.sha256
         )
-    if reason := read_no_pack_reason(directory):
+    if reason := reason_of(outcome, NoPackReason):
         return MorphologyPackStatus(state=MorphologyPackState.REFUSED, reason=reason)
     return None
+
+
+def _status_in_cache(epoch: str, circuit_id: UUID) -> MorphologyPackStatus | None:
+    return _status_of(read_outcome(pack_dir(epoch, circuit_id)))
+
+
+def _seen(epoch: str, circuit_id: UUID) -> bool:
+    return (pack_dir(epoch, circuit_id) / PACK_FILE_NAME).exists()
+
+
+def _builds(epoch: str, circuit_id: UUID) -> Builds:
+    return find_builds(BUILD_QUEUES, partial(build_job_id, epoch, circuit_id))
 
 
 def _get_or_build_pack(
@@ -74,24 +93,22 @@ def _get_or_build_pack(
 
     clean_up_abandoned_jobs(BUILD_QUEUES)
 
-    failed = False
-    for queue in BUILD_QUEUES:
-        job = get_queue(queue).fetch_job(build_job_id(epoch, circuit.id, queue))
-        if job is None:
-            continue
-        status = job.get_status(refresh=False)
-        if status in LIVE_STATUSES:
-            return MorphologyPackStatus(
-                state=MorphologyPackState.BUILDING, queue_position=job.get_position()
-            )
-        failed = failed or status == JobStatus.FAILED
+    builds = _builds(epoch, circuit.id)
+    if builds.live:
+        return MorphologyPackStatus(
+            state=MorphologyPackState.BUILDING, queue_position=builds.live.get_position()
+        )
 
     # A build may have finished since the cache was read
     if status := _status_in_cache(epoch, circuit.id):
         return status
+    if unseen(builds.outcome, PackInfo, lambda _: _seen(epoch, circuit.id)):
+        return MorphologyPackStatus(state=MorphologyPackState.BUILDING)
+    if status := _status_of(builds.outcome):
+        return status
 
     # A failed job is kept for a day, and only then is the circuit built again
-    if failed:
+    if builds.failed:
         return MorphologyPackStatus(state=MorphologyPackState.FAILED)
 
     enqueue_build(
@@ -119,15 +136,21 @@ async def get_morphology_pack_status(
 
 
 def _pack_response(circuit_id: UUID) -> FileResponse:
+    not_built = AppError(
+        message="The circuit's morphology pack is not built",
+        error_code=None,
+        http_status_code=HTTPStatus.NOT_FOUND,
+    )
     epoch = get_epoch(CacheKind.MORPHOLOGY_PACK)
-    directory = pack_dir(epoch, circuit_id) if epoch else None
-    info = read_pack_info(directory) if directory else None
-    if directory is None or info is None:
-        raise AppError(
-            message="The circuit's morphology pack is not built",
-            error_code=None,
-            http_status_code=HTTPStatus.NOT_FOUND,
-        )
+    if not epoch:
+        raise not_built
+    directory = pack_dir(epoch, circuit_id)
+    info = read_pack_info(directory)
+    if info is None and _seen(epoch, circuit_id):
+        # Built moments ago, its info not seen here yet but its job says what it is
+        info = info_of(_builds(epoch, circuit_id).outcome, PackInfo)
+    if info is None:
+        raise not_built
     return FileResponse(
         directory / PACK_FILE_NAME,
         media_type="application/octet-stream",

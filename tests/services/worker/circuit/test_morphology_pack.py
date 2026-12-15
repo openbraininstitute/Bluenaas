@@ -15,14 +15,17 @@ from app.constants import CIRCUIT_CONFIG_NAME, DIR_LOCK_FILE_NAME, READY_MARKER_
 from app.core.morphology_pack.build import NoPackError, PackTooLargeError
 from app.core.morphology_pack.geometry import COARSER_LEVELS
 from app.infrastructure.rq import JobQueue, get_queue
+from app.infrastructure.storage.build_outcome import BUILD_RESULT_TTL, built
 from app.infrastructure.storage.epoch import CacheKind, rotate_epoch
 from app.infrastructure.storage.morphology_pack import (
     NO_PACK_FILE_NAME,
     PACK_FILE_NAME,
     PACK_INFO_FILE_NAME,
+    PackInfo,
     build_job_id,
     enqueue_build,
     pack_dir,
+    write_pack_info,
 )
 from app.services.worker.circuit import morphology_pack as service
 from tests.infrastructure.storage.morphology_pack_case import MorphologyPackTestCase, circuit_of
@@ -293,3 +296,30 @@ class TestFailedBuildInTheWorker(MorphologyPackTestCase):
         self.assertEqual(job.get_status(), JobStatus.FAILED)
         self.assertEqual(job.retries_left, 0)
         self.assertEqual(list(directory.iterdir()), [])
+
+    def test_the_job_keeps_what_it_built_for_the_api(self):
+        circuit = circuit_of(100)
+        epoch = self.epoch()
+        job = enqueue_build(
+            JobQueue.LOW,
+            epoch=epoch,
+            circuit_id=circuit.id,
+            access_token="token",
+            project_context=self.project_context,
+        )
+        assert job is not None
+        info = PackInfo(size=4, sha256="ab" * 32, queue="low")
+
+        def build(circuit_id, directory, **kwargs):
+            write_pack_info(directory, info)
+            (directory / READY_MARKER_FILE_NAME).touch()
+            return False
+
+        with patch.object(service, "Client"), patch.object(service, "_build", side_effect=build):
+            SimpleWorker([get_queue(JobQueue.LOW)], connection=self.redis).work(burst=True)
+
+        job = get_queue(JobQueue.LOW).fetch_job(job.id)
+        assert job is not None
+        self.assertEqual(job.get_status(), JobStatus.FINISHED)
+        self.assertEqual(job.return_value(), built(info))
+        self.assertEqual(job.result_ttl, BUILD_RESULT_TTL)

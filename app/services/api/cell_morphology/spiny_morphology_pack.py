@@ -1,3 +1,4 @@
+from functools import partial
 import time
 from http import HTTPStatus
 from uuid import UUID
@@ -7,7 +8,6 @@ from entitysdk.models import CellMorphology
 from entitysdk.models.asset import Asset
 from entitysdk.types import AssetLabel, AssetStatus
 from fastapi.responses import FileResponse
-from rq.job import JobStatus
 
 from app.core.exceptions import AppError
 from app.domains.cell_morphology.spiny_morphology_pack import (
@@ -17,18 +17,26 @@ from app.domains.cell_morphology.spiny_morphology_pack import (
     SpinyMorphologyPackStatus,
 )
 from app.infrastructure.kc.auth import Auth
-from app.infrastructure.rq import clean_up_abandoned_jobs, get_queue
+from app.infrastructure.rq import clean_up_abandoned_jobs
+from app.infrastructure.storage.build_outcome import (
+    BuildOutcome,
+    Builds,
+    find_builds,
+    info_of,
+    reason_of,
+    unseen,
+)
 from app.infrastructure.storage.epoch import CacheKind, ensure_epoch, get_epoch
 from app.infrastructure.storage.spiny_morphology_pack import (
     BUILD_QUEUES,
-    LIVE_STATUSES,
     MAX_SOURCE_BYTES,
     PACK_FILE_NAME,
+    PackInfo,
     build_job_id,
     build_queue,
     enqueue_build,
     pack_dir,
-    read_no_pack_reason,
+    read_outcome,
     read_pack_info,
     was_refused_build,
 )
@@ -82,18 +90,29 @@ def _get_spines_asset(
     return asset
 
 
-def _status_in_cache(epoch: str, asset_id: UUID) -> SpinyMorphologyPackStatus | None:
-    directory = pack_dir(epoch, asset_id)
-    if info := read_pack_info(directory):
+def _status_of(outcome: BuildOutcome | None) -> SpinyMorphologyPackStatus | None:
+    if info := info_of(outcome, PackInfo):
         return SpinyMorphologyPackStatus(
             state=SpinyMorphologyPackState.READY,
             size=info.size,
             sha256=info.sha256,
             parts=info.parts,
         )
-    if reason := read_no_pack_reason(directory):
+    if reason := reason_of(outcome, NoSpinyMorphologyPackReason):
         return SpinyMorphologyPackStatus(state=SpinyMorphologyPackState.REFUSED, reason=reason)
     return None
+
+
+def _status_in_cache(epoch: str, asset_id: UUID) -> SpinyMorphologyPackStatus | None:
+    return _status_of(read_outcome(pack_dir(epoch, asset_id)))
+
+
+def _seen(epoch: str, asset_id: UUID) -> bool:
+    return (pack_dir(epoch, asset_id) / PACK_FILE_NAME).exists()
+
+
+def _builds(epoch: str, asset_id: UUID) -> Builds:
+    return find_builds(BUILD_QUEUES, partial(build_job_id, epoch, asset_id))
 
 
 def _get_or_build_pack(
@@ -119,25 +138,23 @@ def _get_or_build_pack(
 
     clean_up_abandoned_jobs(BUILD_QUEUES)
 
-    failed = False
-    for queue in BUILD_QUEUES:
-        job = get_queue(queue).fetch_job(build_job_id(epoch, asset.id, queue))
-        if job is None:
-            continue
-        status = job.get_status(refresh=False)
-        if status in LIVE_STATUSES:
-            return SpinyMorphologyPackStatus(
-                state=SpinyMorphologyPackState.BUILDING, queue_position=job.get_position()
-            )
-        failed = failed or status == JobStatus.FAILED
+    builds = _builds(epoch, asset.id)
+    if builds.live:
+        return SpinyMorphologyPackStatus(
+            state=SpinyMorphologyPackState.BUILDING, queue_position=builds.live.get_position()
+        )
 
     # A build may have finished since the cache was read
     if status := _status_in_cache(epoch, asset.id):
         return status
+    if unseen(builds.outcome, PackInfo, lambda _: _seen(epoch, asset.id)):
+        return SpinyMorphologyPackStatus(state=SpinyMorphologyPackState.BUILDING)
+    if status := _status_of(builds.outcome):
+        return status
 
     # A failed job is kept for an hour, and only then is the pack built again. A build this user's
     # token was refused the file is not queued again for them for a while, which each poll would.
-    if failed or was_refused_build(epoch, asset.id, user):
+    if builds.failed or was_refused_build(epoch, asset.id, user):
         return SpinyMorphologyPackStatus(state=SpinyMorphologyPackState.FAILED)
 
     enqueue_build(
@@ -182,6 +199,9 @@ def _pack_response(asset: Asset | None, sha256: str) -> FileResponse:
         raise not_built
     directory = pack_dir(epoch, asset.id)
     info = read_pack_info(directory)
+    if info is None and _seen(epoch, asset.id):
+        # Built moments ago, its info not seen here yet but its job says what it is
+        info = info_of(_builds(epoch, asset.id).outcome, PackInfo)
     if info is None:
         raise not_built
     if info.sha256 != sha256.lower():

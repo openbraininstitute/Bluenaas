@@ -16,8 +16,11 @@ from rq.job import JobStatus
 from app.constants import DIR_LOCK_FILE_NAME, READY_MARKER_FILE_NAME
 from app.core.spiny_morphology_pack.build import Pack, build_spiny_morphology_pack_file
 from app.core.spiny_morphology_pack.source import InvalidSourceError, SourceTooLargeError
-from app.domains.cell_morphology.spiny_morphology_pack import SPINY_MORPHOLOGY_PACK_VERSION
+from app.domains.cell_morphology.spiny_morphology_pack import (
+    SPINY_MORPHOLOGY_PACK_VERSION,
+)
 from app.infrastructure.rq import JobQueue, get_queue
+from app.infrastructure.storage.build_outcome import BUILD_RESULT_TTL, built
 from app.infrastructure.storage.epoch import CacheKind, rotate_epoch
 from app.infrastructure.storage.spiny_morphology_pack import (
     MAX_SOURCE_BYTES,
@@ -27,12 +30,14 @@ from app.infrastructure.storage.spiny_morphology_pack import (
     PACK_INFO_FILE_NAME,
     SMALL_SOURCE_BYTES,
     SMALL_SOURCE_DATA_BYTES,
+    PackInfo,
     build_job_id,
     build_queue,
     data_limit,
     enqueue_build,
     pack_dir,
     was_refused_build,
+    write_pack_info,
 )
 from app.infrastructure.storage import spiny_morphology_pack as storage
 from app.services.worker.cell_morphology import spiny_morphology_pack as service
@@ -408,6 +413,35 @@ class TestFailedBuildInTheWorker(SpinyMorphologyPackTestCase):
         self.assertEqual(job.get_status(), JobStatus.FAILED)
         self.assertEqual(job.retries_left, 0)
         self.assertEqual(list(directory.iterdir()), [])
+
+    def test_the_job_keeps_what_it_built_for_the_api(self):
+        asset = spines_asset_of()
+        epoch = self.epoch()
+        job = enqueue_build(
+            JobQueue.LOW,
+            epoch=epoch,
+            morphology_id=uuid4(),
+            asset_id=asset.id,
+            user=USER,
+            access_token="token",
+            project_context=self.project_context,
+        )
+        assert job is not None
+        info = PackInfo(size=4, sha256="ab" * 32, parts=PARTS)
+
+        def build(morphology_id, asset_id, directory, **kwargs):
+            write_pack_info(directory, info)
+            (directory / READY_MARKER_FILE_NAME).touch()
+            return service._Outcome.SETTLED
+
+        with patch.object(service, "_build", side_effect=build):
+            SimpleWorker([get_queue(JobQueue.LOW)], connection=self.redis).work(burst=True)
+
+        job = get_queue(JobQueue.LOW).fetch_job(job.id)
+        assert job is not None
+        self.assertEqual(job.get_status(), JobStatus.FINISHED)
+        self.assertEqual(job.return_value(), built(info))
+        self.assertEqual(job.result_ttl, BUILD_RESULT_TTL)
 
     def test_a_failure_cleans_up_the_directory_of_the_jobs_version(self):
         epoch = self.epoch()

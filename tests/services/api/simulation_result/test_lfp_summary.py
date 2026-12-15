@@ -24,8 +24,10 @@ from app.domains.simulation_result.lfp_summary import (
 )
 from app.infrastructure.rq import JobQueue, get_queue
 from app.infrastructure.storage import lfp_summary as storage
+from app.infrastructure.storage.build_outcome import built, refused
 from app.infrastructure.storage.lfp_summary import (
     FAILED_BUILD_TTL,
+    INDEX_FILE_NAME,
     MAX_REPORT_BYTES,
     SMALL_REPORT_BYTES,
     SUMMARY_FILE_NAME,
@@ -36,6 +38,7 @@ from app.infrastructure.storage.lfp_summary import (
     write_summary_info,
 )
 from app.services.api.simulation_result import lfp_summary as service
+from tests.infrastructure.storage.build_jobs import finish
 from tests.infrastructure.storage.lfp_summary_case import LfpSummaryTestCase, report_of
 
 URL = "https://bucket.s3/report.h5?signature"
@@ -198,6 +201,69 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
         self.assertEqual(self.job_of(report, JobQueue.LOW).get_status(), JobStatus.QUEUED)
         self.assertEqual(self.download_url.call_count, 2)
 
+    def write_summary_files(self, report, info: SummaryInfo) -> None:
+        directory = self.summary_dir_of(report.id)
+        for name in (SUMMARY_FILE_NAME, INDEX_FILE_NAME):
+            info.path(directory, name).write_bytes(b"summary")
+
+    def test_a_finished_job_gives_what_it_settled_before_its_files_are_seen(self):
+        for outcome, state in [
+            (built(SummaryInfo(size=12, sha256="abc")), LfpSummaryState.READY),
+            (refused(NoSummaryReason.UNREADABLE), LfpSummaryState.REFUSED),
+        ]:
+            with self.subTest(state=state):
+                report = report_of(100)
+                self.status_of(report)
+                finish(self.job_of(report, JobQueue.LOW), outcome)
+                self.write_summary_files(report, SummaryInfo(size=12, sha256="abc"))
+
+                status = self.status_of(report)
+
+                self.assertEqual(status.state, state)
+                self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+                self.assertEqual(self.download_url.call_count, 1)
+                self.download_url.reset_mock()
+
+    def test_a_finished_job_gives_the_info_it_built(self):
+        report = report_of(100)
+        self.status_of(report)
+        finish(self.job_of(report, JobQueue.LOW), built(SummaryInfo(size=12, sha256="abc")))
+        self.write_summary_files(report, SummaryInfo(size=12, sha256="abc"))
+
+        status = self.status_of(report)
+
+        self.assertEqual((status.size, status.sha256), (12, "abc"))
+
+    def test_built_by_a_job_but_its_files_not_seen_yet_is_building_and_not_queued_again(self):
+        report = report_of(100)
+        self.status_of(report)
+        info = SummaryInfo(size=12, sha256="abc")
+        finish(self.job_of(report, JobQueue.LOW), built(info))
+        info.path(self.summary_dir_of(report.id), SUMMARY_FILE_NAME).write_bytes(b"summary")
+
+        self.assertEqual(self.status_of(report).state, LfpSummaryState.BUILDING)
+        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.job_of(report, JobQueue.LOW).get_status(), JobStatus.FINISHED)
+
+    def test_a_finished_regroup_is_not_taken_for_the_summary(self):
+        report = report_of(100)
+        enqueue_build(
+            JobQueue.LOW,
+            epoch=self.epoch(),
+            asset_id=report.id,
+            url=URL,
+            size=100,
+            nodes={},
+            regroup=True,
+        )
+        regroup = get_queue(JobQueue.LOW).fetch_job(
+            build_job_id(self.epoch(), report.id, JobQueue.LOW, regroup=True)
+        )
+        finish(regroup, built(SummaryInfo(size=12, sha256="abc")))
+
+        self.assertEqual(self.status_of(report).state, LfpSummaryState.BUILDING)
+        self.assertEqual(self.job_of(report, JobQueue.LOW).get_status(), JobStatus.QUEUED)
+
     def test_failed_after_its_retry(self):
         report = report_of(100)
         self.status_of(report)
@@ -269,6 +335,19 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
 
         self.nodes_urls.assert_not_called()
         self.assertEqual(self.regroup_job_of(report).kwargs["nodes"], {})
+
+    def test_built_without_groups_moments_ago_has_them_built_too(self):
+        report = report_of(100)
+        self.status_of(report)
+        info = SummaryInfo(
+            size=12, sha256="abc", groups_unavailable=GroupsUnavailable.CIRCUIT_NOT_READABLE
+        )
+        finish(self.job_of(report, JobQueue.LOW), built(info))
+        self.write_summary_files(report, info)
+
+        self.assertEqual(self.status_of(report).state, LfpSummaryState.READY)
+
+        self.assertTrue(self.regroup_job_of(report).kwargs["regroup"])
 
     def test_a_user_who_can_not_read_it_either_builds_nothing(self):
         report = report_of(100)
@@ -780,6 +859,32 @@ class TestSummaryFile(LfpSummaryTestCase):
         with self.assertRaises(AppError) as caught:
             service._summary_file_response(uuid4(), SUMMARY_FILE_NAME, "application/x-hdf5", None)
 
+        self.assertEqual(caught.exception.http_status_code, HTTPStatus.NOT_FOUND)
+
+    def test_built_moments_ago_its_job_says_what_it_is(self):
+        asset_id = uuid4()
+        directory = self.summary_dir_of(asset_id)
+        info = SummaryInfo(size=7, sha256="abc")
+        info.path(directory, SUMMARY_FILE_NAME).write_bytes(b"summary")
+        info.path(directory, INDEX_FILE_NAME).write_bytes(b"index")
+        job = enqueue_build(
+            JobQueue.LOW, epoch=self.epoch(), asset_id=asset_id, url=URL, size=100, nodes={}
+        )
+        assert job is not None
+        finish(job, built(info))
+
+        response = service._summary_file_response(
+            asset_id, SUMMARY_FILE_NAME, "application/x-hdf5", '"abc"'
+        )
+
+        self.assertEqual(response.path, info.path(directory, SUMMARY_FILE_NAME))
+        self.assertEqual(response.headers["etag"], '"abc"')
+
+        info.path(directory, INDEX_FILE_NAME).unlink()
+        with self.assertRaises(AppError) as caught:
+            service._summary_file_response(
+                asset_id, SUMMARY_FILE_NAME, "application/x-hdf5", '"abc"'
+            )
         self.assertEqual(caught.exception.http_status_code, HTTPStatus.NOT_FOUND)
 
     def test_a_file_replaced_since_its_info_was_read(self):

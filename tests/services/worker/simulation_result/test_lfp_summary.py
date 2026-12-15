@@ -12,12 +12,15 @@ from uuid import uuid4
 import httpx
 from filelock import FileLock
 from loguru import logger
+from rq import SimpleWorker
+from rq.job import JobStatus
 
 from app.constants import DIR_LOCK_FILE_NAME, READY_MARKER_FILE_NAME
 from app.core.lfp_summary.ranges import NoSuchFileError, RangeReadError
 from app.core.lfp_summary.summary import verify
 from app.domains.simulation_result.lfp_summary import GroupsUnavailable, NoSummaryReason
 from app.infrastructure.rq import JobQueue, get_queue
+from app.infrastructure.storage.build_outcome import BUILD_RESULT_TTL, built
 from app.infrastructure.storage.epoch import CacheKind, rotate_epoch
 from app.infrastructure.storage.lfp_summary import (
     INDEX_FILE_NAME,
@@ -31,6 +34,7 @@ from app.infrastructure.storage.lfp_summary import (
     read_summary_info,
     remove_build_leftovers,
     summary_dir,
+    write_summary_info,
 )
 from app.job.handlers.simulation_result import lfp_summary as handler
 from app.services.worker.simulation_result import lfp_summary as service
@@ -385,6 +389,28 @@ class TestBuildJob(LfpSummaryTestCase):
         self.assertEqual(kwargs["queue"], JobQueue.LOW)
         self.assertEqual(kwargs["groups_unavailable"], GroupsUnavailable.CIRCUIT_NOT_READABLE)
         self.assertTrue(kwargs["regroup"])
+
+    def test_the_job_keeps_what_it_built_for_the_api(self):
+        asset_id = uuid4()
+        job = enqueue_build(
+            JobQueue.LOW, epoch=self.epoch(), asset_id=asset_id, url=URL, size=100, nodes={}
+        )
+        assert job is not None
+        info = SummaryInfo(size=7, sha256="abc")
+
+        def build(asset_id, directory, **kwargs):
+            write_summary_info(directory, info)
+            (directory / READY_MARKER_FILE_NAME).touch()
+            return False
+
+        with patch.object(service, "_build", side_effect=build):
+            SimpleWorker([get_queue(JobQueue.LOW)], connection=self.redis).work(burst=True)
+
+        job = get_queue(JobQueue.LOW).fetch_job(job.id)
+        assert job is not None
+        self.assertEqual(job.get_status(), JobStatus.FINISHED)
+        self.assertEqual(job.return_value(), built(info))
+        self.assertEqual(job.result_ttl, BUILD_RESULT_TTL)
 
     def test_a_failed_build_removes_what_its_own_format_left(self):
         epoch = self.epoch()

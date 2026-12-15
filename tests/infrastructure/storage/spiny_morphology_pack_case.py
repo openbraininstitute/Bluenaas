@@ -43,6 +43,7 @@ class SpinyMorphologyPackTestCase(FakeRedisTestCase):
             "app.infrastructure.storage.epoch.redis_client",
             "app.infrastructure.storage.spiny_morphology_pack.redis_client",
             "app.infrastructure.rq.redis_client",
+            "app.infrastructure.storage.build_outcome.redis_client",
         ):
             patcher = patch(target, self.redis)
             patcher.start()

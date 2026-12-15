@@ -15,6 +15,7 @@ from app.core.exceptions import AppError
 from app.domains.circuit.morphology_pack import MorphologyPackState, NoPackReason
 from app.infrastructure.rq import JobQueue, clean_up_abandoned_jobs, get_queue
 from app.infrastructure.storage import morphology_pack as storage
+from app.infrastructure.storage.build_outcome import built, refused
 from app.infrastructure.storage.epoch import CacheKind, rotate_epoch
 from app.infrastructure.storage.morphology_pack import (
     FAILED_BUILD_TTL,
@@ -26,6 +27,7 @@ from app.infrastructure.storage.morphology_pack import (
     write_pack_info,
 )
 from app.services.api.circuit import morphology_pack as service
+from tests.infrastructure.storage.build_jobs import finish
 from tests.infrastructure.storage.morphology_pack_case import MorphologyPackTestCase, circuit_of
 
 
@@ -152,6 +154,48 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
 
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.BUILDING)
         self.assertEqual(self.job_of(circuit, JobQueue.LOW).get_status(), JobStatus.QUEUED)
+
+    def test_a_finished_job_gives_what_it_settled_before_its_files_are_seen(self):
+        for outcome, state in [
+            (built(PackInfo(size=10, sha256="abc", queue="low")), MorphologyPackState.READY),
+            (refused(NoPackReason.NO_MORPHOLOGIES), MorphologyPackState.REFUSED),
+        ]:
+            with self.subTest(state=state):
+                circuit = circuit_of(100)
+                self.status_of(circuit)
+                finish(self.job_of(circuit, JobQueue.LOW), outcome)
+                (self.pack_dir_of(circuit.id) / PACK_FILE_NAME).write_bytes(b"pack")
+
+                status = self.status_of(circuit)
+
+                self.assertEqual(status.state, state)
+                self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+                self.assertEqual(
+                    self.job_of(circuit, JobQueue.LOW).get_status(), JobStatus.FINISHED
+                )
+
+    def test_a_finished_job_gives_the_info_it_built(self):
+        circuit = circuit_of(100)
+        self.status_of(circuit)
+        finish(
+            self.job_of(circuit, JobQueue.LOW), built(PackInfo(size=10, sha256="abc", queue="low"))
+        )
+        (self.pack_dir_of(circuit.id) / PACK_FILE_NAME).write_bytes(b"pack")
+
+        status = self.status_of(circuit)
+
+        self.assertEqual((status.size, status.sha256), (10, "abc"))
+
+    def test_built_by_a_job_but_its_pack_not_seen_yet_is_building_and_not_queued_again(self):
+        circuit = circuit_of(100)
+        self.status_of(circuit)
+        finish(
+            self.job_of(circuit, JobQueue.LOW), built(PackInfo(size=10, sha256="abc", queue="low"))
+        )
+
+        self.assertEqual(self.status_of(circuit).state, MorphologyPackState.BUILDING)
+        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.job_of(circuit, JobQueue.LOW).get_status(), JobStatus.FINISHED)
 
     def test_a_dead_build_is_retried_once_then_failed_for_a_day(self):
         circuit = circuit_of(100)
@@ -287,3 +331,29 @@ class TestPackFile(MorphologyPackTestCase):
 
         self.assertEqual(response.path, directory / PACK_FILE_NAME)
         self.assertEqual(response.headers["etag"], f'"{sha256}"')
+
+    def test_built_moments_ago_its_job_says_what_it_is(self):
+        circuit_id = uuid4()
+        directory = self.pack_dir_of(circuit_id)
+        content = b"0123456789"
+        sha256 = hashlib.sha256(content).hexdigest()
+        (directory / PACK_FILE_NAME).write_bytes(content)
+        job = enqueue_build(
+            JobQueue.LOW,
+            epoch=self.epoch(),
+            circuit_id=circuit_id,
+            access_token="token",
+            project_context=self.project_context,
+        )
+        assert job is not None
+        finish(job, built(PackInfo(size=len(content), sha256=sha256, queue="low")))
+
+        response = service._pack_response(circuit_id)
+
+        self.assertEqual(response.path, directory / PACK_FILE_NAME)
+        self.assertEqual(response.headers["etag"], f'"{sha256}"')
+
+        (directory / PACK_FILE_NAME).unlink()
+        with self.assertRaises(AppError) as raised:
+            service._pack_response(circuit_id)
+        self.assertEqual(raised.exception.http_status_code, HTTPStatus.NOT_FOUND)

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from http import HTTPStatus
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 import httpx
@@ -34,16 +34,26 @@ from app.domains.simulation_result.lfp_summary import (
 )
 from app.infrastructure.kc.auth import Auth
 from app.infrastructure.rq import clean_up_abandoned_jobs, get_queue
+from app.infrastructure.storage.build_outcome import (
+    LIVE_STATUSES,
+    BuildOutcome,
+    Builds,
+    find_builds,
+    info_of,
+    reason_of,
+    unseen,
+)
 from app.infrastructure.storage.epoch import CacheKind, ensure_epoch, get_epoch
 from app.infrastructure.storage.lfp_summary import (
     BUILD_QUEUES,
-    LIVE_STATUSES,
+    INDEX_FILE_NAME,
     MAX_REPORT_BYTES,
+    SUMMARY_FILE_NAME,
     SummaryInfo,
     build_job_id,
     build_queue,
     enqueue_build,
-    read_no_summary_reason,
+    read_outcome,
     read_summary_info,
     summary_dir,
 )
@@ -416,13 +426,24 @@ def _ready(info: SummaryInfo) -> LfpSummaryStatus:
     return LfpSummaryStatus(state=LfpSummaryState.READY, size=info.size, sha256=info.sha256)
 
 
-def _status_in_cache(epoch: str, asset_id: UUID) -> LfpSummaryStatus | None:
+def _builds(epoch: str, asset_id: UUID) -> Builds:
+    """The builds of the summary, not its regroups, which only replace a summary that is there."""
+    return find_builds(BUILD_QUEUES, partial(build_job_id, epoch, asset_id))
+
+
+def _seen(directory: Path, info: SummaryInfo) -> bool:
+    return all(info.path(directory, name).exists() for name in (SUMMARY_FILE_NAME, INDEX_FILE_NAME))
+
+
+def _info(epoch: str, asset_id: UUID) -> SummaryInfo | None:
+    """The summary's info, from its job where it was built moments ago and only its files are seen
+    here yet.
+    """
     directory = summary_dir(epoch, asset_id)
     if info := read_summary_info(directory):
-        return _ready(info)
-    if reason := read_no_summary_reason(directory):
-        return LfpSummaryStatus(state=LfpSummaryState.REFUSED, reason=reason)
-    return None
+        return info
+    info = info_of(_builds(epoch, asset_id).outcome, SummaryInfo)
+    return info if info and _seen(directory, info) else None
 
 
 def _get_or_build_summary(
@@ -442,7 +463,14 @@ def _get_or_build_summary(
         return LfpSummaryStatus(state=LfpSummaryState.REFUSED, reason=NoSummaryReason.TOO_LARGE)
 
     epoch = ensure_epoch(CacheKind.LFP_SUMMARY)
-    if info := read_summary_info(summary_dir(epoch, report.id)):
+    directory = summary_dir(epoch, report.id)
+
+    def status_of(outcome: BuildOutcome | None) -> LfpSummaryStatus | None:
+        if reason := reason_of(outcome, NoSummaryReason):
+            return LfpSummaryStatus(state=LfpSummaryState.REFUSED, reason=reason)
+        info = info_of(outcome, SummaryInfo)
+        if info is None:
+            return None
         if info.groups_unavailable is not None:
             # Once the status is answered, as the summary is read as it is meanwhile
             later(
@@ -457,29 +485,28 @@ def _get_or_build_summary(
                 )
             )
         return _ready(info)
-    if status := _status_in_cache(epoch, report.id):
+
+    if status := status_of(read_outcome(directory)):
         return status
 
     clean_up_abandoned_jobs(BUILD_QUEUES)
 
-    failed = False
-    for queue in BUILD_QUEUES:
-        job = get_queue(queue).fetch_job(build_job_id(epoch, report.id, queue))
-        if job is None:
-            continue
-        status = job.get_status(refresh=False)
-        if status in LIVE_STATUSES:
-            return LfpSummaryStatus(
-                state=LfpSummaryState.BUILDING, queue_position=job.get_position()
-            )
-        failed = failed or status == JobStatus.FAILED
+    builds = _builds(epoch, report.id)
+    if builds.live:
+        return LfpSummaryStatus(
+            state=LfpSummaryState.BUILDING, queue_position=builds.live.get_position()
+        )
 
     # A build may have finished since the cache was read
-    if status := _status_in_cache(epoch, report.id):
+    if status := status_of(read_outcome(directory)):
+        return status
+    if unseen(builds.outcome, SummaryInfo, partial(_seen, directory)):
+        return LfpSummaryStatus(state=LfpSummaryState.BUILDING)
+    if status := status_of(builds.outcome):
         return status
 
     # A failed job is kept for FAILED_BUILD_TTL, and only then is the report summarised again
-    if failed:
+    if builds.failed:
         return LfpSummaryStatus(state=LfpSummaryState.FAILED)
 
     lfp = _lfp_report(
@@ -545,11 +572,14 @@ def _matches(if_match: str | None, etag: str) -> bool:
 def _summary_file_response(
     asset_id: UUID, name: str, media_type: str, if_match: str | None
 ) -> Response:
+    not_built = _not_found("The report's LFP summary is not built")
     epoch = get_epoch(CacheKind.LFP_SUMMARY)
-    directory = summary_dir(epoch, asset_id) if epoch else None
-    info = read_summary_info(directory) if directory else None
-    if directory is None or info is None:
-        raise _not_found("The report's LFP summary is not built")
+    if not epoch:
+        raise not_built
+    info = _info(epoch, asset_id)
+    if info is None:
+        raise not_built
+    directory = summary_dir(epoch, asset_id)
     etag = f'"{info.sha256}"'
     # Else a reader holding a rebuilt summary's index would read its bytes at the old offsets.
     # Not an AppError: this is how a reader learns of a rebuild, and those are logged as errors.
@@ -560,7 +590,7 @@ def _summary_file_response(
         stat = path.stat()
     except FileNotFoundError:
         # Replaced by a regroup since `info` was read: the status gives the new one
-        now = read_summary_info(directory)
+        now = _info(epoch, asset_id)
         if now is None or now.sha256 != info.sha256:
             return Response(status_code=HTTPStatus.PRECONDITION_FAILED)
         # Else the viewer would read the status, find this one, and ask again without end
