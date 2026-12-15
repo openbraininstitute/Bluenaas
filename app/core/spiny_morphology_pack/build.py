@@ -6,14 +6,14 @@ The format is specified in docs/format.md beside this module.
 import json
 import math
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import DracoPy
 import numpy as np
 
 from app.core.spiny_morphology_pack.simplify import simplify
-from app.core.spiny_morphology_pack.source import SOMA_TYPE, Source, read_source
+from app.core.spiny_morphology_pack.source import SOMA_TYPE, Repaired, Source, read_source
 from app.domains.cell_morphology.spiny_morphology_pack import SPINY_MORPHOLOGY_PACK_VERSION
 
 MAGIC = b"SMPK"
@@ -48,6 +48,8 @@ class Pack:
     data: bytes
     # The byte ranges of the pack's parts, end excluded, by name
     parts: dict[str, list[int]]
+    # What the file was read around, for the log
+    repairs: tuple[Repaired, ...] = ()
 
 
 @dataclass
@@ -226,6 +228,8 @@ def build_spiny_morphology_pack(source: Source) -> Pack:
             view.add(_EMPTY, CODEC_RAW, 0)
             full.add(_EMPTY, CODEC_RAW, 0)
             continue
+        # A vertex no triangle uses is not drawn, nor measured: the file may hold one not finite
+        positions, triangles = _compact(positions, triangles)
 
         faces = _face_normals(positions, triangles)
         low, high = (
@@ -252,7 +256,7 @@ def build_spiny_morphology_pack(source: Source) -> Pack:
         if len(simplified) < MIN_TRIANGLES:
             simplified = triangles
         _encode(view, *_compact(positions, simplified, normals))
-        _encode(full, *_compact(positions, triangles))
+        _encode(full, positions, triangles)
 
     soma = Encoded.empty()
     if len(source.soma_triangles) == 0:
@@ -344,4 +348,5 @@ def _write(
 
 def build_spiny_morphology_pack_file(h5_path: Path, *, max_bytes: int) -> Pack:
     """The pack of the H5 file, whose data may take `max_bytes` in memory as read."""
-    return build_spiny_morphology_pack(read_source(h5_path, max_bytes=max_bytes))
+    source = read_source(h5_path, max_bytes=max_bytes)
+    return replace(build_spiny_morphology_pack(source), repairs=source.repairs)

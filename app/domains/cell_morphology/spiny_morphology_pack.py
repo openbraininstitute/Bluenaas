@@ -19,6 +19,8 @@ class NoSpinyMorphologyPackReason(StrEnum):
     NO_SPINES = "no_spines"
     TOO_LARGE = "too_large"
     INVALID_FILE = "invalid_file"
+    # The legacy layout, without head and neck splits or spine types
+    UNSUPPORTED_FORMAT = "unsupported_format"
 
 
 class SpinyMorphologyPackStatus(BaseModel):
