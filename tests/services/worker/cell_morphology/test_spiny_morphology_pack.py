@@ -15,7 +15,13 @@ from rq.job import JobStatus
 
 from app.constants import DIR_LOCK_FILE_NAME, READY_MARKER_FILE_NAME
 from app.core.spiny_morphology_pack.build import Pack, build_spiny_morphology_pack_file
-from app.core.spiny_morphology_pack.source import InvalidSourceError, SourceTooLargeError
+from app.core.spiny_morphology_pack.source import (
+    InvalidSourceError,
+    Repair,
+    Repaired,
+    SourceTooLargeError,
+    UnsupportedFormatError,
+)
 from app.domains.cell_morphology.spiny_morphology_pack import SPINY_MORPHOLOGY_PACK_VERSION
 from app.infrastructure.rq import JobQueue, get_queue
 from app.infrastructure.storage.epoch import CacheKind, rotate_epoch
@@ -169,6 +175,40 @@ class TestBuildSpinyMorphologyPack(SpinyMorphologyPackTestCase):
         self.assertFalse((self.directory() / PACK_FILE_NAME).exists())
         (target,) = self.downloaded_to
         self.assertFalse(target.parent.exists())
+
+    def test_the_legacy_layout_is_refused_as_unsupported_and_logged(self):
+        self.build_pack.side_effect = UnsupportedFormatError("The spine table has no spine types")
+
+        with patch.object(service.logger, "warning") as warning:
+            self.run_build()
+
+        marker = json.loads((self.directory() / NO_PACK_FILE_NAME).read_text())
+        self.assertEqual(
+            marker,
+            {"reason": "unsupported_format", "details": "The spine table has no spine types"},
+        )
+        self.assertIn("no spine types", warning.call_args.args[0])
+
+    def test_a_pack_built_around_faults_is_logged_as_a_warning(self):
+        self.build_pack.return_value = Pack(
+            b"pack", PARTS, (Repaired(Repair.NON_FINITE_VERTICES, spines=35, count=51),)
+        )
+
+        with patch.object(service.logger, "warning") as warning:
+            self.run_build()
+
+        self.assertTrue((self.directory() / READY_MARKER_FILE_NAME).exists())
+        message = warning.call_args.args[0]
+        self.assertIn(str(self.morphology_id), message)
+        self.assertIn("51 non-finite vertices, in 35 spines", message)
+
+    def test_a_pack_built_without_faults_logs_no_warning(self):
+        epoch = self.epoch()
+
+        with patch.object(service.logger, "warning") as warning:
+            self.run_build(epoch)
+
+        warning.assert_not_called()
 
     def test_too_large_on_the_large_queue_is_refused(self):
         for error in [

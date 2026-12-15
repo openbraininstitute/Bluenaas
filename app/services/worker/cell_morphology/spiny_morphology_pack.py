@@ -19,7 +19,11 @@ from loguru import logger
 from app.config.settings import settings
 from app.constants import DIR_LOCK_FILE_NAME, READY_MARKER_FILE_NAME
 from app.core.spiny_morphology_pack.build import build_spiny_morphology_pack_file
-from app.core.spiny_morphology_pack.source import InvalidSourceError, SourceTooLargeError
+from app.core.spiny_morphology_pack.source import (
+    InvalidSourceError,
+    SourceTooLargeError,
+    UnsupportedFormatError,
+)
 from app.domains.cell_morphology.spiny_morphology_pack import (
     SPINY_MORPHOLOGY_PACK_VERSION,
     NoSpinyMorphologyPackReason,
@@ -149,8 +153,13 @@ def _build(
             write_no_pack(directory, NoSpinyMorphologyPackReason.TOO_LARGE, str(ex))
             return _Outcome.SETTLED
         except InvalidSourceError as ex:
-            logger.info(f"No spiny morphology pack of {morphology_id}, asset {asset_id}: {ex}")
-            write_no_pack(directory, NoSpinyMorphologyPackReason.INVALID_FILE, str(ex))
+            logger.warning(f"No spiny morphology pack of {morphology_id}, asset {asset_id}: {ex}")
+            reason = (
+                NoSpinyMorphologyPackReason.UNSUPPORTED_FORMAT
+                if isinstance(ex, UnsupportedFormatError)
+                else NoSpinyMorphologyPackReason.INVALID_FILE
+            )
+            write_no_pack(directory, reason, str(ex))
             return _Outcome.SETTLED
     finally:
         rm_dir(staged)
@@ -168,6 +177,11 @@ def _build(
     logger.info(
         f"Spiny morphology pack of {morphology_id}, asset {asset_id} built, {len(pack.data)} bytes"
     )
+    if pack.repairs:
+        logger.warning(
+            f"The spiny morphology {morphology_id}, asset {asset_id}, was built around faults in its"
+            f" file: {'; '.join(map(str, pack.repairs))}"
+        )
     return _Outcome.SETTLED
 
 

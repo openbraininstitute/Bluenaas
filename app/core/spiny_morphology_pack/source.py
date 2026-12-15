@@ -10,6 +10,7 @@ read, as a file of a few KB can declare any size, and a compressed one expands.
 """
 
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
 
@@ -19,6 +20,42 @@ import numpy as np
 
 class InvalidSourceError(Exception):
     """A file that is not a morphology with spines this builder can read: why is the message."""
+
+
+class UnsupportedFormatError(InvalidSourceError):
+    """A file in the legacy layout, without head and neck splits or spine types, which the viewer
+    is not made for.
+    """
+
+
+# Rows moved at a time where faulty ones are dropped in place
+_MOVE_ROWS = 1 << 20
+
+
+class Repair(StrEnum):
+    NON_FINITE_VERTICES = "non_finite_vertices"
+    TRIANGLES_DROPPED = "triangles_dropped"
+    SPLITS_DROPPED = "splits_dropped"
+
+
+@dataclass(frozen=True)
+class Repaired:
+    """A fault local to spines that the file was read around: in how many spines, and how many
+    vertices, triangles or splits.
+    """
+
+    kind: Repair
+    spines: int
+    count: int
+
+    def __str__(self) -> str:
+        return {
+            Repair.NON_FINITE_VERTICES: f"{self.count} non-finite vertices",
+            Repair.TRIANGLES_DROPPED: (
+                f"{self.count} triangles dropped that name a missing or non-finite vertex"
+            ),
+            Repair.SPLITS_DROPPED: f"{self.count} head and neck splits dropped that do not fit",
+        }[self.kind] + f", in {self.spines} spines"
 
 
 class SourceTooLargeError(Exception):
@@ -57,7 +94,7 @@ class Source:
     soma_triangles: np.ndarray
     # The spines' meshes, each in its own frame, one after another. Spine `s` has the vertices
     # `vertex_offsets[s]:vertex_offsets[s + 1]` and the triangles likewise, whose indices count
-    # from its first vertex.
+    # from its first vertex. A vertex no triangle uses may be other than finite.
     vertices: np.ndarray
     triangles: np.ndarray
     vertex_offsets: np.ndarray
@@ -70,6 +107,7 @@ class Source:
     has_split: np.ndarray
     edges: dict[str, np.ndarray]
     types: list[str]
+    repairs: tuple[Repaired, ...] = ()
 
     @property
     def spines(self) -> int:
@@ -146,6 +184,24 @@ def _text(parent: h5py.Group, name: str, budget: _Budget, length: int) -> list[s
     return [v.decode() if isinstance(v, bytes) else str(v) for v in item[()]]
 
 
+def _check_layout(meshes: h5py.Group, edges: h5py.Group) -> None:
+    """Refuse the legacy layout, whose spines have no head and neck split or no type."""
+    offsets = _item(meshes, "offsets", h5py.Dataset)
+    shape = offsets.shape or ()
+    if len(shape) == 2 and shape[1] == 2:
+        raise UnsupportedFormatError("The spine meshes have the legacy layout of two offsets")
+    if meshes.get("head_neck_values", getlink=True) is None:
+        raise UnsupportedFormatError("The spine meshes have no head and neck split")
+    if (
+        _item(meshes, "head_neck_values", h5py.Dataset).shape == (0,)
+        and len(shape) >= 1
+        and shape[0] > 1
+    ):
+        raise UnsupportedFormatError("No spine has a head and neck split")
+    if edges.get("spine_type", getlink=True) is None:
+        raise UnsupportedFormatError("The spine table has no spine types")
+
+
 def _increasing_from_zero(values: np.ndarray, end: int, what: str) -> None:
     if values[0] != 0 or values[-1] != end or np.any(np.diff(values) < 0):
         _fail(f"The {what} offsets do not run from 0 to {end}")
@@ -158,11 +214,10 @@ def _finite(values: np.ndarray, what: str) -> None:
 
 def _split(source_offsets: np.ndarray, values: np.ndarray, triangle_offsets: np.ndarray):
     """Each spine's neck start, neck end and head end: three values a spine with a split, none
-    without.
+    without. A split of other than three values, or outside the spine's triangles, is dropped, and
+    so are the spines that lost it.
     """
     counts = np.diff(source_offsets)
-    if np.any((counts != 0) & (counts != 3)):
-        _fail("A spine has a head and neck split of other than three values")
     has_split = counts == 3
     at = source_offsets[:-1][has_split]
     ends = []
@@ -172,17 +227,72 @@ def _split(source_offsets: np.ndarray, values: np.ndarray, triangle_offsets: np.
         ends.append(column)
     neck_start, neck_end, head_end = ends
     triangles = np.diff(triangle_offsets)
-    if np.any(
-        has_split
-        & (
-            (neck_start < 0)
-            | (neck_start > neck_end)
-            | (neck_end > head_end)
-            | (head_end > triangles)
-        )
-    ):
-        _fail("A spine's head and neck split lies outside its triangles")
-    return neck_start, neck_end, head_end, has_split
+    has_split &= (
+        (neck_start >= 0)
+        & (neck_start <= neck_end)
+        & (neck_end <= head_end)
+        & (head_end <= triangles)
+    )
+    for column in ends:
+        column[~has_split] = 0
+    return neck_start, neck_end, head_end, has_split, int(((counts != 0) & ~has_split).sum())
+
+
+def _usable_triangles(
+    vertices: np.ndarray,
+    triangles: np.ndarray,
+    vertex_offsets: np.ndarray,
+    triangle_offsets: np.ndarray,
+) -> tuple[np.ndarray | None, np.ndarray]:
+    """Per triangle, whether all its vertices are its spine's and finite, None where all are; and
+    the vertices that are not finite.
+    """
+    vertex_counts = np.diff(vertex_offsets)
+    finite = np.asarray(np.isfinite(vertices).all(axis=1))
+    not_finite = np.flatnonzero(~finite)
+    suspects = np.searchsorted(vertex_offsets, not_finite, side="right") - 1
+    # Per spine first, as the whole file at once would take memory the build is limited in
+    filled = np.flatnonzero(np.diff(triangle_offsets) > 0)
+    if len(filled):
+        corners = triangles.reshape(-1)
+        at = 3 * triangle_offsets[filled]
+        out = np.maximum.reduceat(corners, at) >= vertex_counts[filled]
+        if triangles.dtype.kind == "i":
+            out |= np.minimum.reduceat(corners, at) < 0
+        suspects = np.concatenate([suspects, filled[out]])
+    if len(suspects) == 0:
+        return None, not_finite
+
+    keep = np.ones(len(triangles), dtype=bool)
+    for s in np.unique(suspects):
+        start, end = triangle_offsets[s], triangle_offsets[s + 1]
+        named = triangles[start:end]
+        if vertex_counts[s] == 0:
+            keep[start:end] = False
+            continue
+        ok = np.asarray(((named >= 0) & (named < vertex_counts[s])).all(axis=1))
+        spine_finite = finite[vertex_offsets[s] : vertex_offsets[s + 1]]
+        ok &= spine_finite[np.where(ok[:, None], named, 0)].all(axis=1)
+        keep[start:end] = ok
+    return keep, not_finite
+
+
+def _without_rows(rows: np.ndarray, dropped: np.ndarray) -> np.ndarray:
+    """The rows but the `dropped` ones, sorted, moved up in place: a copy would be the size of the
+    largest array the read holds.
+    """
+    ends = np.append(dropped[1:], len(rows))
+    at = dropped[0]
+    for start, end in zip(dropped + 1, ends):
+        for chunk in range(start, end, _MOVE_ROWS):
+            n = min(chunk + _MOVE_ROWS, end) - chunk
+            rows[at : at + n] = rows[chunk : chunk + n]
+            at += n
+    return rows[:at]
+
+
+def _spines_of(offsets: np.ndarray, items: np.ndarray) -> int:
+    return len(np.unique(np.searchsorted(offsets, items, side="right") - 1))
 
 
 def read_source(path: Path, *, max_bytes: int) -> Source:
@@ -206,6 +316,8 @@ def read_source(path: Path, *, max_bytes: int) -> Source:
             soma_vertices = _dataset(soma, "vertices", budget, np.float32, 3)
             soma_triangles = _dataset(soma, "triangles", budget, np.int64, 3)
             meshes = _group(_group(_group(f, "spines"), "meshes"), name)
+            edge_group = _group(_group(f, "edges"), name)
+            _check_layout(meshes, edge_group)
             vertices = _dataset(meshes, "vertices", budget, np.float32, 3)
             # Read as they are stored, mostly u32: a copy in i64 is the build's largest array
             triangles = _dataset(meshes, "triangles", budget, None, 3)
@@ -214,7 +326,6 @@ def read_source(path: Path, *, max_bytes: int) -> Source:
             spines = len(offsets) - 1
             if spines < 1:
                 _fail("The file holds no spines")
-            edge_group = _group(_group(f, "edges"), name)
             edges = {
                 column: _dataset(edge_group, column, budget, np.float64) for column in EDGE_COLUMNS
             }
@@ -244,14 +355,8 @@ def read_source(path: Path, *, max_bytes: int) -> Source:
     _increasing_from_zero(offsets[:, 2], len(head_neck), "head and neck")
     if np.any(np.diff(vertex_offsets) > 2**32 - 1):
         _fail("A spine has too many vertices")
-    if triangles.dtype.kind == "f" or len(triangles) and triangles.min() < 0:
+    if triangles.dtype.kind == "f":
         _fail("The spine triangles hold values that are not vertex numbers")
-    filled = np.flatnonzero(np.diff(triangle_offsets) > 0)
-    if len(filled):
-        highest = np.maximum.reduceat(triangles.reshape(-1), 3 * triangle_offsets[filled])
-        if np.any(highest >= np.diff(vertex_offsets)[filled]):
-            _fail("A spine's triangle names a vertex the spine does not have")
-    _finite(vertices, "spine vertices")
     if len(soma_triangles) and (
         soma_triangles.min() < 0 or soma_triangles.max() >= len(soma_vertices)
     ):
@@ -270,7 +375,35 @@ def read_source(path: Path, *, max_bytes: int) -> Source:
     if np.any(segments > section_points[sections.astype(np.int64)] - 2):
         _fail("A spine sits on a segment its section does not have")
 
-    neck_start, neck_end, head_end, has_split = _split(offsets[:, 2], head_neck, triangle_offsets)
+    neck_start, neck_end, head_end, has_split, splits_dropped = _split(
+        offsets[:, 2], head_neck, triangle_offsets
+    )
+    keep, not_finite = _usable_triangles(vertices, triangles, vertex_offsets, triangle_offsets)
+    repairs = []
+    if len(not_finite):
+        repairs.append(
+            Repaired(
+                Repair.NON_FINITE_VERTICES,
+                _spines_of(vertex_offsets, not_finite),
+                len(not_finite),
+            )
+        )
+    if keep is not None and len(dropped := np.flatnonzero(~keep)):
+        repairs.append(
+            Repaired(Repair.TRIANGLES_DROPPED, _spines_of(triangle_offsets, dropped), len(dropped))
+        )
+
+        # The triangles kept before each place, which the offsets and splits now count in
+        def kept_before(at: np.ndarray) -> np.ndarray:
+            return at - np.searchsorted(dropped, at)
+
+        spine_start = triangle_offsets[:-1]
+        for column in (neck_start, neck_end, head_end):
+            column[:] = kept_before(spine_start + column) - kept_before(spine_start)
+        triangle_offsets = kept_before(triangle_offsets)
+        triangles = _without_rows(triangles, dropped)
+    if splits_dropped:
+        repairs.append(Repaired(Repair.SPLITS_DROPPED, splits_dropped, splits_dropped))
 
     return Source(
         neuron=name,
@@ -288,4 +421,5 @@ def read_source(path: Path, *, max_bytes: int) -> Source:
         has_split=has_split,
         edges=edges,
         types=types,
+        repairs=tuple(repairs),
     )

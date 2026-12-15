@@ -7,9 +7,14 @@ import pytest
 
 from app.core.spiny_morphology_pack.source import (
     InvalidSourceError,
+    Repair,
+    Repaired,
+    Source,
     SourceTooLargeError,
+    UnsupportedFormatError,
     read_source,
 )
+from app.core.spiny_morphology_pack import source
 from tests.core.spiny_morphology_pack.utils import BOX_CUTS, NEURON, datasets, spines, write_h5
 
 
@@ -44,11 +49,6 @@ def _offsets_out_of_range(found):
     found[f"spines/meshes/{NEURON}/offsets"][-1, 0] += 1
 
 
-def _triangle_names_a_missing_vertex(found):
-    triangles = found[f"spines/meshes/{NEURON}/triangles"]
-    triangles[0, 0] = len(spines()[0].vertices)
-
-
 def _two_neurons(found):
     found["morphology/456/points"] = found[f"morphology/{NEURON}/points"]
 
@@ -65,20 +65,12 @@ def _segment_out_of_range(found):
     found[f"edges/{NEURON}/afferent_segment_id"][1] = 2
 
 
-def _split_outside_the_triangles(found):
-    found[f"spines/meshes/{NEURON}/head_neck_values"][2] = 1_000
-
-
 def _spine_table_too_short(found):
     found[f"edges/{NEURON}/spine_length"] = found[f"edges/{NEURON}/spine_length"][:2]
 
 
 def _missing_dataset(found):
     del found[f"soma/meshes/{NEURON}/triangles"]
-
-
-def _not_finite(found):
-    found[f"spines/meshes/{NEURON}/vertices"][0, 0] = np.nan
 
 
 def _section_not_finite(found):
@@ -112,15 +104,12 @@ def _first_section_not_the_soma(found):
     "change, message",
     [
         (_offsets_out_of_range, "spine vertex offsets"),
-        (_triangle_names_a_missing_vertex, "names a vertex the spine does not have"),
         (_two_neurons, "holds 2 neurons"),
         (_section_out_of_range, "on a section the morphology does not have"),
         (_soma_section, "on a section the morphology does not have"),
         (_segment_out_of_range, "on a segment its section does not have"),
-        (_split_outside_the_triangles, "split lies outside its triangles"),
         (_spine_table_too_short, "count different spines"),
         (_missing_dataset, "is missing"),
-        (_not_finite, "not finite"),
         (_section_not_finite, "afferent_section_id` hold values that are not finite"),
         (_section_not_whole, "section or segment is not a whole number"),
         (_soma_triangles_in_floats, "not whole numbers"),
@@ -249,3 +238,131 @@ def test_reads_a_compressed_file_by_the_size_of_its_data(directory):
     data = sum(v.nbytes for v in found.values())
 
     assert read_source(path, max_bytes=2 * data).spines == 3
+
+
+def _read(directory, found) -> Source:
+    return read_source(write_h5(directory / "spines.h5", found), max_bytes=BUDGET)
+
+
+def test_reads_a_file_without_faults_without_repairs(directory):
+    assert _read(directory, datasets()).repairs == ()
+
+
+def test_a_non_finite_vertex_no_triangle_uses_is_left_for_the_build(directory):
+    of = spines()
+    of[1].vertices = np.concatenate([of[1].vertices, [[np.nan, np.nan, np.nan]]]).astype(np.float32)
+
+    source = _read(directory, datasets(of))
+
+    assert source.repairs == (Repaired(Repair.NON_FINITE_VERTICES, 1, 1),)
+    assert len(source.triangles) == sum(len(s.triangles) for s in spines())
+
+
+def test_a_triangle_naming_a_vertex_its_spine_does_not_have_is_dropped(directory):
+    found = datasets()
+    found[f"spines/meshes/{NEURON}/triangles"][0, 0] = len(spines()[0].vertices)
+    neck = 2 * BOX_CUTS**2
+    first = spines()[0]
+
+    source = _read(directory, found)
+
+    assert source.repairs == (Repaired(Repair.TRIANGLES_DROPPED, 1, 1),)
+    assert (
+        source.triangle_offsets.tolist()
+        == (np.cumsum([0] + [len(s.triangles) for s in spines()]) - [0, 1, 1, 1]).tolist()
+    )
+    assert (source.neck_start[0], source.neck_end[0], source.head_end[0]) == (
+        0,
+        neck - 1,
+        len(first.triangles) - 1,
+    )
+    assert source.triangles[0].tolist() == first.triangles[1].tolist()
+
+
+def test_the_triangles_using_a_non_finite_vertex_are_dropped(directory):
+    found = datasets()
+    found[f"spines/meshes/{NEURON}/vertices"][0] = np.nan
+    first = spines()[0]
+    using = int(np.any(first.triangles == 0, axis=1).sum())
+    in_neck = int(np.any(first.triangles[: 2 * BOX_CUTS**2] == 0, axis=1).sum())
+
+    source = _read(directory, found)
+
+    assert source.repairs == (
+        Repaired(Repair.NON_FINITE_VERTICES, 1, 1),
+        Repaired(Repair.TRIANGLES_DROPPED, 1, using),
+    )
+    assert not np.any(source.triangles[: source.triangle_offsets[1]] == 0)
+    assert source.neck_end[0] == 2 * BOX_CUTS**2 - in_neck
+    assert source.head_end[0] == len(first.triangles) - using
+
+
+def test_a_split_outside_its_spine_s_triangles_is_dropped(directory):
+    found = datasets()
+    found[f"spines/meshes/{NEURON}/head_neck_values"][2] = 1_000
+
+    source = _read(directory, found)
+
+    assert source.repairs == (Repaired(Repair.SPLITS_DROPPED, 1, 1),)
+    assert source.has_split.tolist() == [False, False, False]
+    assert source.head_end.tolist() == [0, 0, 0]
+
+
+def _two_offset_columns(found):
+    meshes = f"spines/meshes/{NEURON}"
+    found[f"{meshes}/offsets"] = found[f"{meshes}/offsets"][:, :2]
+    del found[f"{meshes}/head_neck_values"]
+
+
+def _no_head_neck_values(found):
+    del found[f"spines/meshes/{NEURON}/head_neck_values"]
+
+
+def _no_split_at_all(found):
+    meshes = f"spines/meshes/{NEURON}"
+    found[f"{meshes}/offsets"][:, 2] = 0
+    found[f"{meshes}/head_neck_values"] = np.zeros(0)
+
+
+def _no_spine_types(found):
+    del found[f"edges/{NEURON}/spine_type"]
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (_two_offset_columns, "legacy layout of two offsets"),
+        (_no_head_neck_values, "no head and neck split"),
+        (_no_split_at_all, "No spine has a head and neck split"),
+        (_no_spine_types, "no spine types"),
+    ],
+)
+def test_refuses_the_legacy_layout(directory, change, message):
+    path = write_h5(directory / "spines.h5", _with(change))
+
+    with pytest.raises(UnsupportedFormatError, match=message):
+        read_source(path, max_bytes=BUDGET)
+
+
+def test_a_triangle_with_a_negative_vertex_number_is_dropped(directory):
+    found = datasets()
+    triangles = found[f"spines/meshes/{NEURON}/triangles"].astype(np.int32)
+    triangles[-1, 0] = -1
+    found[f"spines/meshes/{NEURON}/triangles"] = triangles
+
+    source = _read(directory, found)
+
+    assert source.repairs == (Repaired(Repair.TRIANGLES_DROPPED, 1, 1),)
+    assert len(source.triangles) == len(triangles) - 1
+
+
+@pytest.mark.parametrize("dropped", [[0], [9], [2, 3], [0, 4, 9], [1, 2, 5, 8]])
+def test_rows_are_dropped_in_place_in_chunks(monkeypatch, dropped):
+    monkeypatch.setattr(source, "_MOVE_ROWS", 2)
+    rows = np.arange(30, dtype=np.int64).reshape(10, 3)
+    expected = np.delete(rows, dropped, axis=0)
+
+    kept = source._without_rows(rows, np.array(dropped))
+
+    np.testing.assert_array_equal(kept, expected)
+    assert np.shares_memory(kept, rows)

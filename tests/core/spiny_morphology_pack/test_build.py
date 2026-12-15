@@ -13,6 +13,7 @@ from app.core.spiny_morphology_pack.build import (
     MAGIC,
     build_spiny_morphology_pack_file,
 )
+from app.core.spiny_morphology_pack.source import Repair
 from app.domains.cell_morphology.spiny_morphology_pack import SPINY_MORPHOLOGY_PACK_VERSION
 from tests.core.spiny_morphology_pack.utils import (
     BOX_SIZE,
@@ -268,3 +269,20 @@ def test_spines_without_triangles_and_a_soma_without_any(tmp_path):
     rows = table(built)
     assert list(rows["fullTriangles"][-2:]) == [0, 0]
     assert list(rows["cx"][-2:]) == [1, 2]
+
+
+def test_a_vertex_no_triangle_uses_changes_nothing_of_the_pack(tmp_path):
+    of = spines()
+    of[0].vertices = np.concatenate([of[0].vertices, [[np.nan, np.nan, np.nan]]]).astype(np.float32)
+    of[1].vertices = np.concatenate([of[1].vertices, [[100, 100, 100]]]).astype(np.float32)
+
+    stray = build_spiny_morphology_pack_file(
+        write_h5(tmp_path / "stray.h5", datasets(of)), max_bytes=2**20
+    )
+    clean = build_spiny_morphology_pack_file(
+        write_h5(tmp_path / "clean.h5", datasets()), max_bytes=2**20
+    )
+
+    assert stray.data == clean.data
+    assert [r.kind for r in stray.repairs] == [Repair.NON_FINITE_VERTICES]
+    assert clean.repairs == ()
