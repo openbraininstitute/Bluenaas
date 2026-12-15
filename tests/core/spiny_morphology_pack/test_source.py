@@ -14,6 +14,7 @@ from app.core.spiny_morphology_pack.source import (
     UnsupportedFormatError,
     read_source,
 )
+from app.core.spiny_morphology_pack import source
 from tests.core.spiny_morphology_pack.utils import BOX_CUTS, NEURON, datasets, spines, write_h5
 
 
@@ -353,3 +354,15 @@ def test_a_triangle_with_a_negative_vertex_number_is_dropped(directory):
 
     assert source.repairs == (Repaired(Repair.TRIANGLES_DROPPED, 1, 1),)
     assert len(source.triangles) == len(triangles) - 1
+
+
+@pytest.mark.parametrize("dropped", [[0], [9], [2, 3], [0, 4, 9], [1, 2, 5, 8]])
+def test_rows_are_dropped_in_place_in_chunks(monkeypatch, dropped):
+    monkeypatch.setattr(source, "_MOVE_ROWS", 2)
+    rows = np.arange(30, dtype=np.int64).reshape(10, 3)
+    expected = np.delete(rows, dropped, axis=0)
+
+    kept = source._without_rows(rows, np.array(dropped))
+
+    np.testing.assert_array_equal(kept, expected)
+    assert np.shares_memory(kept, rows)

@@ -28,6 +28,10 @@ class UnsupportedFormatError(InvalidSourceError):
     """
 
 
+# Rows moved at a time where faulty ones are dropped in place
+_MOVE_ROWS = 1 << 20
+
+
 class Repair(StrEnum):
     NON_FINITE_VERTICES = "non_finite_vertices"
     TRIANGLES_DROPPED = "triangles_dropped"
@@ -188,7 +192,11 @@ def _check_layout(meshes: h5py.Group, edges: h5py.Group) -> None:
         raise UnsupportedFormatError("The spine meshes have the legacy layout of two offsets")
     if meshes.get("head_neck_values", getlink=True) is None:
         raise UnsupportedFormatError("The spine meshes have no head and neck split")
-    if _item(meshes, "head_neck_values", h5py.Dataset).shape == (0,) and len(shape) >= 1 and shape[0] > 1:
+    if (
+        _item(meshes, "head_neck_values", h5py.Dataset).shape == (0,)
+        and len(shape) >= 1
+        and shape[0] > 1
+    ):
         raise UnsupportedFormatError("No spine has a head and neck split")
     if edges.get("spine_type", getlink=True) is None:
         raise UnsupportedFormatError("The spine table has no spine types")
@@ -267,6 +275,20 @@ def _usable_triangles(
         ok &= spine_finite[np.where(ok[:, None], named, 0)].all(axis=1)
         keep[start:end] = ok
     return keep, not_finite
+
+
+def _without_rows(rows: np.ndarray, dropped: np.ndarray) -> np.ndarray:
+    """The rows but the `dropped` ones, sorted, moved up in place: a copy would be the size of the
+    largest array the read holds.
+    """
+    ends = np.append(dropped[1:], len(rows))
+    at = dropped[0]
+    for start, end in zip(dropped + 1, ends):
+        for chunk in range(start, end, _MOVE_ROWS):
+            n = min(chunk + _MOVE_ROWS, end) - chunk
+            rows[at : at + n] = rows[chunk : chunk + n]
+            at += n
+    return rows[:at]
 
 
 def _spines_of(offsets: np.ndarray, items: np.ndarray) -> int:
@@ -379,7 +401,7 @@ def read_source(path: Path, *, max_bytes: int) -> Source:
         for column in (neck_start, neck_end, head_end):
             column[:] = kept_before(spine_start + column) - kept_before(spine_start)
         triangle_offsets = kept_before(triangle_offsets)
-        triangles = triangles[keep]
+        triangles = _without_rows(triangles, dropped)
     if splits_dropped:
         repairs.append(Repaired(Repair.SPLITS_DROPPED, splits_dropped, splits_dropped))
 
