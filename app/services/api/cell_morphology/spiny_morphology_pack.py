@@ -7,6 +7,7 @@ from entitysdk.models import CellMorphology
 from entitysdk.models.asset import Asset
 from entitysdk.types import AssetLabel, AssetStatus
 from fastapi.responses import FileResponse
+from loguru import logger
 from rq.job import JobStatus
 
 from app.core.exceptions import AppError
@@ -18,6 +19,7 @@ from app.domains.cell_morphology.spiny_morphology_pack import (
 )
 from app.infrastructure.kc.auth import Auth
 from app.infrastructure.rq import clean_up_abandoned_jobs, get_queue
+from app.infrastructure.storage import refresh_dirs
 from app.infrastructure.storage.epoch import CacheKind, ensure_epoch, get_epoch
 from app.infrastructure.storage.spiny_morphology_pack import (
     BUILD_QUEUES,
@@ -119,7 +121,7 @@ def _get_or_build_pack(
 
     clean_up_abandoned_jobs(BUILD_QUEUES)
 
-    failed = False
+    failed = finished = False
     for queue in BUILD_QUEUES:
         job = get_queue(queue).fetch_job(build_job_id(epoch, asset.id, queue))
         if job is None:
@@ -130,8 +132,10 @@ def _get_or_build_pack(
                 state=SpinyMorphologyPackState.BUILDING, queue_position=job.get_position()
             )
         failed = failed or status == JobStatus.FAILED
+        finished = finished or status == JobStatus.FINISHED
 
     # A build may have finished since the cache was read
+    refresh_dirs(pack_dir(epoch, asset.id))
     if status := _status_in_cache(epoch, asset.id):
         return status
 
@@ -140,6 +144,8 @@ def _get_or_build_pack(
     if failed or was_refused_build(epoch, asset.id, user):
         return SpinyMorphologyPackStatus(state=SpinyMorphologyPackState.FAILED)
 
+    if finished:
+        logger.warning(f"The spiny morphology pack build of {asset.id} finished, but its files are not seen")
     enqueue_build(
         build_queue(asset.size),
         epoch=epoch,
@@ -182,6 +188,9 @@ def _pack_response(asset: Asset | None, sha256: str) -> FileResponse:
         raise not_built
     directory = pack_dir(epoch, asset.id)
     info = read_pack_info(directory)
+    if info is None:
+        refresh_dirs(directory)
+        info = read_pack_info(directory)
     if info is None:
         raise not_built
     if info.sha256 != sha256.lower():
