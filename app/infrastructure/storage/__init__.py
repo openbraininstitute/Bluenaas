@@ -29,6 +29,19 @@ def write_atomically(path: Path, content: str) -> None:
     os.replace(tmp, path)
 
 
+def refresh_dirs(directory: Path) -> None:
+    """Open each directory from the storage root down to `directory`, so the NFS client asks the
+    server again instead of answering from a cached "not there".
+    """
+    path = settings.STORAGE_PATH
+    for part in ("", *directory.relative_to(settings.STORAGE_PATH).parts):
+        path /= part
+        try:
+            os.close(os.open(path, os.O_RDONLY | os.O_DIRECTORY))
+        except OSError:
+            return
+
+
 def copy_file_content(source_file: Path, target_file: Path):
     with open(source_file, "br") as src, open(target_file, "bw") as dst:
         dst.write(src.read())

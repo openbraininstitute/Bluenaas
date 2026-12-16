@@ -1,16 +1,19 @@
 import asyncio
 import hashlib
+import os
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 from entitysdk.common import ProjectContext
 from entitysdk.types import AssetLabel, AssetStatus
+from loguru import logger
 from rq.job import JobStatus
 
 from app.constants import DIR_LOCK_FILE_NAME, MAX_JOB_TIMEOUT, READY_MARKER_FILE_NAME
@@ -21,6 +24,7 @@ from app.domains.cell_morphology.spiny_morphology_pack import (
     SpinyMorphologyPackState,
 )
 from app.infrastructure.rq import JobQueue, get_queue
+from app.infrastructure.storage import refresh_dirs
 from app.infrastructure.storage import spiny_morphology_pack as storage
 from app.infrastructure.storage.epoch import CacheKind, rotate_epoch
 from app.infrastructure.storage.spiny_morphology_pack import (
@@ -66,6 +70,24 @@ class TestPackDir(SpinyMorphologyPackTestCase):
             / text[0]
             / text[1]
             / text[2:],
+        )
+
+
+class TestRefreshDirs(SpinyMorphologyPackTestCase):
+    def test_stops_at_a_missing_directory_and_creates_none(self):
+        refresh_dirs(pack_dir(self.epoch(), uuid4()))
+
+        self.assertEqual(list(self.storage.iterdir()), [])
+
+    def test_opens_each_directory_down_to_the_one_asked(self):
+        directory = self.pack_dir_of(spines_asset_of())
+        with patch("app.infrastructure.storage.os.open", wraps=os.open) as opened:
+            refresh_dirs(directory)
+
+        parts = directory.relative_to(self.storage).parts
+        self.assertEqual(
+            [Path(call.args[0]) for call in opened.call_args_list],
+            [self.storage.joinpath(*parts[:depth]) for depth in range(len(parts) + 1)],
         )
 
 
@@ -206,13 +228,41 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
 
     def test_a_finished_job_without_a_pack_is_queued_again(self):
         asset = spines_asset_of()
+        self.epoch()
+        logged: list[str] = []
+        sink = logger.add(logged.append, format="{message}", level="WARNING")
+        self.addCleanup(logger.remove, sink)
         self.status_of(asset)
+        self.assertEqual(logged, [])
         job = self.job_of(asset, JobQueue.LOW)
         get_queue(JobQueue.LOW).remove(job)
         job.set_status(JobStatus.FINISHED)
 
         self.assertEqual(self.status_of(asset).state, SpinyMorphologyPackState.BUILDING)
         self.assertEqual(self.job_of(asset, JobQueue.LOW).get_status(), JobStatus.QUEUED)
+        self.assertEqual(
+            logged,
+            [f"The spiny morphology pack build of {asset.id} finished, but its files are not seen\n"],
+        )
+
+    def test_a_finished_build_is_seen_once_its_directories_are_refreshed(self):
+        asset = spines_asset_of()
+        self.status_of(asset)
+        job = self.job_of(asset, JobQueue.LOW)
+        get_queue(JobQueue.LOW).remove(job)
+        job.set_status(JobStatus.FINISHED)
+
+        def files_appear(directory):
+            directory.mkdir(parents=True, exist_ok=True)
+            write_pack_info(directory, PackInfo(size=10, sha256="abc", parts=PARTS))
+            (directory / READY_MARKER_FILE_NAME).touch()
+
+        with patch.object(service, "refresh_dirs", side_effect=files_appear):
+            status = self.status_of(asset)
+
+        self.assertEqual(status.state, SpinyMorphologyPackState.READY)
+        self.assertEqual(self.job_of(asset, JobQueue.LOW).get_status(), JobStatus.FINISHED)
+        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
 
     def test_a_user_whose_build_was_refused_the_file_is_failed_without_a_job(self):
         asset = spines_asset_of()
@@ -484,6 +534,20 @@ class TestPackFile(SpinyMorphologyPackTestCase):
         self.assertEqual(response.headers["etag"], f'"{sha256}"')
         self.assertEqual(response.headers["cache-control"], "private, max-age=86400, immutable")
         self.assertEqual(response.media_type, "application/octet-stream")
+
+    def test_a_pack_seen_once_its_directories_are_refreshed_is_served(self):
+        asset = spines_asset_of()
+        directory = pack_dir(self.epoch(), asset.id)
+        sha256 = hashlib.sha256(b"0123456789").hexdigest()
+
+        def files_appear(_):
+            self.build(asset)
+            (directory / READY_MARKER_FILE_NAME).touch()
+
+        with patch.object(service, "refresh_dirs", side_effect=files_appear):
+            response = service._pack_response(asset, sha256)
+
+        self.assertEqual(response.path, directory / PACK_FILE_NAME)
 
     def test_another_sha256_is_a_conflict(self):
         asset = spines_asset_of()
