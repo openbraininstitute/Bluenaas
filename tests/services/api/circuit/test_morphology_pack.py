@@ -318,11 +318,8 @@ class TestPackFile(MorphologyPackTestCase):
     def test_a_pack_not_seen_yet_is_served_once_its_directories_are_refreshed(self):
         circuit_id = uuid4()
         self.epoch()
-        built = []
 
-        with patch.object(
-            service, "refresh_dirs", side_effect=lambda _: built.append(self.build(circuit_id))
-        ):
+        with patch.object(service, "refresh_dirs", side_effect=lambda _: self.build(circuit_id)):
             response = service._pack_response(circuit_id)
 
-        self.assertEqual(response.headers["etag"], f'"{built[0]}"')
+        self.assertEqual(response.headers["etag"], f'"{hashlib.sha256(self.CONTENT).hexdigest()}"')
