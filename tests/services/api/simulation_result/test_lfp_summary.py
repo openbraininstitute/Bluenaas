@@ -3,6 +3,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -767,7 +768,10 @@ class TestNodesUrls(LfpSummaryTestCase):
 
 class TestSummaryFile(LfpSummaryTestCase):
     def build(self, asset_id) -> str:
-        directory = self.summary_dir_of(asset_id)
+        return self.write(self.summary_dir_of(asset_id))
+
+    def write(self, directory: Path) -> str:
+        directory.mkdir(parents=True, exist_ok=True)
         info = SummaryInfo(size=7, sha256="abc")
         info.path(directory, SUMMARY_FILE_NAME).write_bytes(b"summary")
         write_summary_info(directory, info)
@@ -806,7 +810,7 @@ class TestSummaryFile(LfpSummaryTestCase):
         asset_id = uuid4()
         self.epoch()
 
-        with patch.object(service, "refresh_dirs", side_effect=lambda _: self.build(asset_id)):
+        with patch.object(service, "refresh_dirs", side_effect=self.write):
             response = service._summary_file_response(
                 asset_id, SUMMARY_FILE_NAME, "application/x-hdf5", None
             )

@@ -3,6 +3,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -286,7 +287,10 @@ class TestPackFile(MorphologyPackTestCase):
     CONTENT = b"0123456789"
 
     def build(self, circuit_id, *, ready: bool = True) -> str:
-        directory = self.pack_dir_of(circuit_id)
+        return self.write(self.pack_dir_of(circuit_id), ready=ready)
+
+    def write(self, directory: Path, *, ready: bool = True) -> str:
+        directory.mkdir(parents=True, exist_ok=True)
         sha256 = hashlib.sha256(self.CONTENT).hexdigest()
         (directory / PACK_FILE_NAME).write_bytes(self.CONTENT)
         write_pack_info(directory, PackInfo(size=len(self.CONTENT), sha256=sha256, queue="low"))
@@ -319,7 +323,7 @@ class TestPackFile(MorphologyPackTestCase):
         circuit_id = uuid4()
         self.epoch()
 
-        with patch.object(service, "refresh_dirs", side_effect=lambda _: self.build(circuit_id)):
+        with patch.object(service, "refresh_dirs", side_effect=self.write):
             response = service._pack_response(circuit_id)
 
         self.assertEqual(response.headers["etag"], f'"{hashlib.sha256(self.CONTENT).hexdigest()}"')
