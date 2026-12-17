@@ -153,6 +153,25 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.BUILDING)
         self.assertEqual(self.job_of(circuit, JobQueue.LOW).get_status(), JobStatus.QUEUED)
 
+    def test_a_finished_build_is_seen_once_its_directories_are_refreshed(self):
+        circuit = circuit_of(100)
+        self.status_of(circuit)
+        job = self.job_of(circuit, JobQueue.LOW)
+        get_queue(JobQueue.LOW).remove(job)
+        job.set_status(JobStatus.FINISHED)
+
+        def files_appear(directory):
+            directory.mkdir(parents=True, exist_ok=True)
+            write_pack_info(directory, PackInfo(size=12, sha256="abc", queue="low"))
+            (directory / READY_MARKER_FILE_NAME).touch()
+
+        with patch.object(service, "refresh_dirs", side_effect=files_appear):
+            status = self.status_of(circuit)
+
+        self.assertEqual(status.state, MorphologyPackState.READY)
+        self.assertEqual(self.job_of(circuit, JobQueue.LOW).get_status(), JobStatus.FINISHED)
+        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+
     def test_a_dead_build_is_retried_once_then_failed_for_a_day(self):
         circuit = circuit_of(100)
         self.status_of(circuit)
@@ -264,6 +283,17 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
 
 
 class TestPackFile(MorphologyPackTestCase):
+    CONTENT = b"0123456789"
+
+    def build(self, circuit_id, *, ready: bool = True) -> str:
+        directory = self.pack_dir_of(circuit_id)
+        sha256 = hashlib.sha256(self.CONTENT).hexdigest()
+        (directory / PACK_FILE_NAME).write_bytes(self.CONTENT)
+        write_pack_info(directory, PackInfo(size=len(self.CONTENT), sha256=sha256, queue="low"))
+        if ready:
+            (directory / READY_MARKER_FILE_NAME).touch()
+        return sha256
+
     def test_not_built(self):
         with self.assertRaises(AppError) as raised:
             service._pack_response(uuid4())
@@ -273,11 +303,8 @@ class TestPackFile(MorphologyPackTestCase):
 
     def test_built(self):
         circuit_id = uuid4()
+        sha256 = self.build(circuit_id, ready=False)
         directory = self.pack_dir_of(circuit_id)
-        content = b"0123456789"
-        sha256 = hashlib.sha256(content).hexdigest()
-        (directory / PACK_FILE_NAME).write_bytes(content)
-        write_pack_info(directory, PackInfo(size=len(content), sha256=sha256, queue="low"))
 
         with self.assertRaises(AppError):
             service._pack_response(circuit_id)
@@ -287,3 +314,15 @@ class TestPackFile(MorphologyPackTestCase):
 
         self.assertEqual(response.path, directory / PACK_FILE_NAME)
         self.assertEqual(response.headers["etag"], f'"{sha256}"')
+
+    def test_a_pack_not_seen_yet_is_served_once_its_directories_are_refreshed(self):
+        circuit_id = uuid4()
+        self.epoch()
+        built = []
+
+        with patch.object(
+            service, "refresh_dirs", side_effect=lambda _: built.append(self.build(circuit_id))
+        ):
+            response = service._pack_response(circuit_id)
+
+        self.assertEqual(response.headers["etag"], f'"{built[0]}"')
