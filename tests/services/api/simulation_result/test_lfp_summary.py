@@ -3,6 +3,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -197,6 +198,26 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
         self.assertEqual(status.state, LfpSummaryState.BUILDING)
         self.assertEqual(self.job_of(report, JobQueue.LOW).get_status(), JobStatus.QUEUED)
         self.assertEqual(self.download_url.call_count, 2)
+
+    def test_a_finished_build_is_seen_once_its_directories_are_refreshed(self):
+        report = report_of(100)
+        self.status_of(report)
+        job = self.job_of(report, JobQueue.LOW)
+        get_queue(JobQueue.LOW).remove(job)
+        job.set_status(JobStatus.FINISHED)
+
+        def files_appear(directory):
+            directory.mkdir(parents=True, exist_ok=True)
+            write_summary_info(directory, SummaryInfo(size=7, sha256="abc"))
+            (directory / READY_MARKER_FILE_NAME).touch()
+
+        with patch.object(service, "refresh_dirs", side_effect=files_appear):
+            status = self.status_of(report)
+
+        self.assertEqual(status.state, LfpSummaryState.READY)
+        self.assertEqual(self.job_of(report, JobQueue.LOW).get_status(), JobStatus.FINISHED)
+        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.download_url.call_count, 1)
 
     def test_failed_after_its_retry(self):
         report = report_of(100)
@@ -747,7 +768,10 @@ class TestNodesUrls(LfpSummaryTestCase):
 
 class TestSummaryFile(LfpSummaryTestCase):
     def build(self, asset_id) -> str:
-        directory = self.summary_dir_of(asset_id)
+        return self.write(self.summary_dir_of(asset_id))
+
+    def write(self, directory: Path) -> str:
+        directory.mkdir(parents=True, exist_ok=True)
         info = SummaryInfo(size=7, sha256="abc")
         info.path(directory, SUMMARY_FILE_NAME).write_bytes(b"summary")
         write_summary_info(directory, info)
@@ -781,6 +805,17 @@ class TestSummaryFile(LfpSummaryTestCase):
             service._summary_file_response(uuid4(), SUMMARY_FILE_NAME, "application/x-hdf5", None)
 
         self.assertEqual(caught.exception.http_status_code, HTTPStatus.NOT_FOUND)
+
+    def test_a_summary_not_seen_yet_is_served_once_its_directories_are_refreshed(self):
+        asset_id = uuid4()
+        self.epoch()
+
+        with patch.object(service, "refresh_dirs", side_effect=self.write):
+            response = service._summary_file_response(
+                asset_id, SUMMARY_FILE_NAME, "application/x-hdf5", None
+            )
+
+        self.assertEqual(response.headers["etag"], '"abc"')
 
     def test_a_file_replaced_since_its_info_was_read(self):
         asset_id = uuid4()

@@ -34,6 +34,7 @@ from app.domains.simulation_result.lfp_summary import (
 )
 from app.infrastructure.kc.auth import Auth
 from app.infrastructure.rq import clean_up_abandoned_jobs, get_queue
+from app.infrastructure.storage import refresh_dirs
 from app.infrastructure.storage.epoch import CacheKind, ensure_epoch, get_epoch
 from app.infrastructure.storage.lfp_summary import (
     BUILD_QUEUES,
@@ -475,6 +476,7 @@ def _get_or_build_summary(
         failed = failed or status == JobStatus.FAILED
 
     # A build may have finished since the cache was read
+    refresh_dirs(summary_dir(epoch, report.id))
     if status := _status_in_cache(epoch, report.id):
         return status
 
@@ -545,11 +547,17 @@ def _matches(if_match: str | None, etag: str) -> bool:
 def _summary_file_response(
     asset_id: UUID, name: str, media_type: str, if_match: str | None
 ) -> Response:
+    not_built = _not_found("The report's LFP summary is not built")
     epoch = get_epoch(CacheKind.LFP_SUMMARY)
-    directory = summary_dir(epoch, asset_id) if epoch else None
-    info = read_summary_info(directory) if directory else None
-    if directory is None or info is None:
-        raise _not_found("The report's LFP summary is not built")
+    if not epoch:
+        raise not_built
+    directory = summary_dir(epoch, asset_id)
+    info = read_summary_info(directory)
+    if info is None:
+        refresh_dirs(directory)
+        info = read_summary_info(directory)
+    if info is None:
+        raise not_built
     etag = f'"{info.sha256}"'
     # Else a reader holding a rebuilt summary's index would read its bytes at the old offsets.
     # Not an AppError: this is how a reader learns of a rebuild, and those are logged as errors.
