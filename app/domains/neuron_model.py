@@ -47,16 +47,6 @@ class MEModelResponse(BaseModel):
     e_model: UsedModel
 
 
-class MEModelCreateRequest(BaseModel):
-    name: str
-    description: str
-    emodel_id: UUID
-    morphology_id: UUID
-    species_id: UUID
-    brain_region_id: UUID
-    strain_id: UUID | None = None
-
-
 class SingleNeuronSynaptomeCreateRequest(BaseModel):
     name: str
     description: str

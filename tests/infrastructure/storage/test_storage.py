@@ -9,14 +9,10 @@ os.environ.setdefault("ACCOUNTING_DISABLED", "1")
 
 from app.infrastructure.storage import (
     get_circuit_location,
-    get_circuit_simulation_location,
-    get_circuit_simulation_output_location,
     get_compatibility_result_location,
     get_mesh_location,
     get_model_candidate_location,
     get_single_neuron_location,
-    get_single_neuron_validation_output_location,
-    get_task_config_run_location,
     rm_dir_parallel,
 )
 
@@ -49,14 +45,8 @@ class TestLocationsAreInTheEpoch(unittest.TestCase):
 
         expected = {
             get_circuit_location(uuid): f"circuit/{e}/model/{subpath}",
-            get_circuit_simulation_location(uuid): f"circuit/{e}/simulation/{subpath}",
-            get_circuit_simulation_output_location(uuid): f"circuit/{e}/output/{subpath}",
             get_single_neuron_location(uuid): f"single-neuron/{e}/model/{subpath}",
-            get_single_neuron_validation_output_location(uuid): (
-                f"single-neuron/{e}/validation-output/{subpath}"
-            ),
             get_mesh_location(uuid): f"mesh/{e}/mesh/{subpath}",
-            get_task_config_run_location(uuid): f"task-config/{e}/{subpath}",
         }
 
         for path, relative in expected.items():

@@ -17,6 +17,7 @@ class AppErrorCode(StrEnum):
     MORPHOLOGY_GENERATION_ERROR = "MORPHOLOGY_GENERATION_ERROR"
     ACCOUNTING_INSUFFICIENT_FUNDS_ERROR = "ACCOUNTING_INSUFFICIENT_FUNDS_ERROR"
     ACCOUNTING_GENERIC_ERROR = "ACCOUNTING_GENERIC_ERROR"
+    ENDPOINT_DISABLED = "ENDPOINT_DISABLED"
 
 
 class AppError(Exception):
@@ -94,14 +95,6 @@ class StimulationPlotGenerationError(_BaseMessageException):
 
 class CircuitInitError(_BaseMessageException):
     default_message = "Circuit instantiation failed"
-
-
-class CircuitSimulationInitError(_BaseMessageException):
-    default_message = "Circuit simulation instantiation failed"
-
-
-class CircuitSimulationError(_BaseMessageException):
-    default_message = "Circuit simulation failed"
 
 
 class SingleNeuronInitError(_BaseMessageException):

@@ -128,33 +128,13 @@ def get_circuit_location(uuid: UUID) -> Path:
     return ensure_dir(path)
 
 
-def get_circuit_simulation_location(uuid: UUID) -> Path:
-    path = epoch_root(CacheKind.CIRCUIT) / "simulation" / uuid_subpath(uuid)
-    return ensure_dir(path)
-
-
-def get_circuit_simulation_output_location(uuid: UUID) -> Path:
-    path = epoch_root(CacheKind.CIRCUIT) / "output" / uuid_subpath(uuid)
-    return ensure_dir(path)
-
-
 def get_single_neuron_location(uuid: UUID) -> Path:
     path = epoch_root(CacheKind.SINGLE_NEURON) / "model" / uuid_subpath(uuid)
     return ensure_dir(path)
 
 
-def get_single_neuron_validation_output_location(uuid: UUID) -> Path:
-    path = epoch_root(CacheKind.SINGLE_NEURON) / "validation-output" / uuid_subpath(uuid)
-    return ensure_dir(path)
-
-
 def get_mesh_location(uuid: UUID) -> Path:
     path = epoch_root(CacheKind.MESH) / "mesh" / uuid_subpath(uuid)
-    return ensure_dir(path)
-
-
-def get_task_config_run_location(uuid: UUID) -> Path:
-    path = epoch_root(CacheKind.TASK_CONFIG) / uuid_subpath(uuid)
     return ensure_dir(path)
 
 

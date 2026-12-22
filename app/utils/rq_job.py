@@ -12,12 +12,10 @@ from app.config.settings import settings
 from app.constants import MAX_JOB_TIMEOUT, NULL_CID
 from app.context import cid_var
 from app.core.exceptions import JobFailedError
-from app.core.job import JobInfo
 from app.core.job_stream import JobStatus, JobStream
 from app.domains.stream_message import Message, MessageAdapter, MessageType
 from app.infrastructure.redis.asyncio import redis_stream_reader
 from app.utils.asyncio import run_async
-from app.utils.datetime import safe_isoformat
 from app.utils.streaming import compose_key
 
 FunctionReferenceType = TypeVar("FunctionReferenceType", str, Callable[..., Any])
@@ -218,22 +216,3 @@ def get_current_job_stream() -> JobStream:
     job_ctx = job.meta.get("stream_ctx")
 
     return JobStream(stream_key, ctx=job_ctx)
-
-
-async def get_job_info(job: Job) -> JobInfo:
-    """Serialize a job to a dictionary."""
-    status = job.get_status(refresh=False)
-    job_position = await run_async(lambda: job.get_position())
-
-    return JobInfo(
-        id=str(job.id),
-        status=status,
-        queue_position=job_position,
-        created_at=safe_isoformat(job.created_at),
-        enqueued_at=safe_isoformat(job.enqueued_at),
-        started_at=safe_isoformat(job.started_at),
-        ended_at=safe_isoformat(job.ended_at),
-        # TODO Rename output -> result to be more consistent with other tools
-        output=job.result,
-        error=job.exc_info,
-    )

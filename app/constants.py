@@ -9,8 +9,6 @@ STOP_MESSAGE = b"__STOP__"
 SERVICE_NAME = "small-scale-simulator"
 
 CIRCUIT_MOD_DIR = "mod"
-CIRCUIT_MEMODEL_MOD_DIR = "mechanisms"  # TODO To be replaced with CIRCUIT_MOD_DIR
-CIRCUIT_SIMULATION_CONFIG_NAME = "simulation_config.json"
 CIRCUIT_CONFIG_NAME = "circuit_config.json"
 
 SINGLE_NEURON_MOD_DIR = "mechanisms"

@@ -15,16 +15,9 @@ class JobFn(StrEnum):
     GET_SINGLE_NEURON_MORPHOLOGY_DENDROGRAM = (
         "app.job.handlers.single_neuron.morphology.get_morphology_dendrogram"
     )
-    RUN_SINGLE_NEURON_CALIBRATION = "app.job.handlers.single_neuron.calibration.run"
     RUN_SINGLE_NEURON_SIMULATION = "app.job.handlers.single_neuron.simulation.run"
-    RUN_SINGLE_NEURON_VALIDATION = "app.job.handlers.single_neuron.validation.run"
 
     # Circuit
-    RUN_CIRCUIT_SIMULATION = "app.job.handlers.circuit.simulation.run"
-    GET_CIRCUIT_SIMULATION_PARAMS = "app.job.handlers.circuit.simulation.get_params"
-    GET_CIRCUIT_SIMULATION_BATCH_PARAMS_MAP = (
-        "app.job.handlers.circuit.simulation.get_batch_params_map"
-    )
     RUN_MORPHOLOGY_PACK = "app.job.handlers.circuit.morphology_pack.build"
 
     # Cell morphology
@@ -32,9 +25,6 @@ class JobFn(StrEnum):
 
     # Simulation result
     RUN_LFP_SUMMARY = "app.job.handlers.simulation_result.lfp_summary.build"
-
-    # obi-one tasks of single TaskConfigs
-    RUN_TASK_CONFIG = "app.job.handlers.task_config.run"
 
     # Admin
     RECLAIM_RETIRED_CACHE = "app.job.handlers.admin.cache.reclaim"
