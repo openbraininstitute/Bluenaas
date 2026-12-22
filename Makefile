@@ -28,16 +28,6 @@ export GID
 help:  ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-23s\033[0m %s\n", $$1, $$2}'
 
-codeartifact-env:  ## Print exports for fetching private packages, use as: eval "$(make -s codeartifact-env)"
-	@token=$$(aws codeartifact get-authorization-token \
-		--domain openbraininstitute \
-		--domain-owner 985539765147 \
-		--region us-east-1 \
-		--query authorizationToken \
-		--output text) \
-		&& echo "export UV_INDEX_CODEARTIFACT_USERNAME=aws" \
-		&& echo "export UV_INDEX_CODEARTIFACT_PASSWORD=$$token"
-
 install: simplifier  ## Install dependencies into .venv
 	uv sync --no-install-project --all-groups
 
