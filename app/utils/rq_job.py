@@ -11,7 +11,6 @@ from rq.job import JobStatus as RQJobStatus
 from app.config.settings import settings
 from app.constants import MAX_JOB_TIMEOUT, NULL_CID
 from app.context import cid_var
-from app.core.exceptions import JobFailedError
 from app.core.job_stream import JobStatus, JobStream
 from app.domains.stream_message import Message, MessageAdapter, MessageType
 from app.infrastructure.redis.asyncio import redis_stream_reader
@@ -25,14 +24,10 @@ async def _job_status_monitor(
     job: Job,
     *,
     poll_interval: float = 3.0,
-    on_start: Callable | None = None,
-    on_success: Callable | None = None,
-    on_failure: Callable | None = None,
 ):
     stream = JobStream(compose_key(job.id))
 
     last_queue_position: int | None = None
-    last_status: RQJobStatus | None = None
 
     try:
         while True:
@@ -41,30 +36,15 @@ async def _job_status_monitor(
             status = await run_async(lambda: job.get_status())
 
             match status:
-                case RQJobStatus.SCHEDULED:
-                    pass
-                case RQJobStatus.DEFERRED:
-                    pass
                 case RQJobStatus.QUEUED:
                     position = await run_async(lambda: job.get_position())
                     if position and position != last_queue_position:
                         stream.send_status(JobStatus.pending, str(position))
                         last_queue_position = position
-                case RQJobStatus.STARTED:
-                    if on_start and status != last_status:
-                        await on_start()
-                case RQJobStatus.FAILED:
-                    if on_failure:
-                        await on_failure(JobFailedError)
-                    break
-                case RQJobStatus.FINISHED:
-                    if on_success:
-                        await on_success()
-                    break
+                case RQJobStatus.SCHEDULED | RQJobStatus.DEFERRED | RQJobStatus.STARTED:
+                    pass
                 case _:
                     break
-
-            last_status = status
 
             await asyncio.sleep(poll_interval)
 
@@ -110,9 +90,6 @@ async def dispatch(
     job_kwargs: dict = {},
     meta: dict = {},
     stream_ctx: Dict[str, Any] | None = None,
-    on_failure: Callable[..., Any] | None = None,
-    on_start: Callable[..., Any] | None = None,
-    on_success: Callable[..., Any] | None = None,
     result_ttl: int | None = None,
     timeout: int = settings.MAX_JOB_DURATION,
 ) -> tuple[Job, AsyncGenerator[Any, Any]]:
@@ -152,9 +129,7 @@ async def dispatch(
 
     await run_async(lambda: write_stream.send_status(JobStatus.pending))
 
-    asyncio.create_task(
-        _job_status_monitor(job, on_start=on_start, on_failure=on_failure, on_success=on_success)
-    )
+    asyncio.create_task(_job_status_monitor(job))
 
     return job, read_stream
 

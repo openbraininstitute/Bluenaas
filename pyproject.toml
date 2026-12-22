@@ -62,7 +62,6 @@ exclude = [
     ".venv",
     "**/__pycache__",
     "**/.*",
-    "app/core/circuit/simulation-mpi-entrypoint.py",
 ]
 reportCallIssue = "warning"
 

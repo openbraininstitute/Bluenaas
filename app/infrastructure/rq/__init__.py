@@ -15,7 +15,7 @@ class JobQueue(StrEnum):
     # TODO Refactor names to be more descriptive
     HIGH = "high"  # single cpu hi-priority / realtime tasks
     MEDIUM = "medium"  # single cpu low-priority tasks
-    LOW = "low"  # multi cpu tasks, e.g. circuit simulation
+    LOW = "low"  # multi cpu tasks, e.g. morphology packs
     CPU4_MEM16 = "4cpu-16gb"  # heavy jobs, a task of 4 CPUs and 16 GB each
 
 

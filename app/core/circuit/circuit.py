@@ -1,5 +1,4 @@
 import json
-from abc import ABC, abstractmethod
 from pathlib import Path
 from uuid import UUID
 
@@ -19,28 +18,48 @@ from app.core.exceptions import CircuitInitError
 from app.infrastructure.storage import get_circuit_location
 
 
-class CircuitBase(ABC):
+class Circuit:
     circuit_id: UUID
+    metadata: EntitycoreCircuit
     initialized: bool = False
     path: Path
 
-    def __init__(self, circuit_id: UUID, *, client: Client, cache_entry_id: UUID | None = None):
+    def __init__(self, circuit_id: UUID, *, client: Client):
         self.circuit_id = circuit_id
-        self.path = get_circuit_location(cache_entry_id or self.circuit_id)
+        self.path = get_circuit_location(circuit_id)
 
         self.client = client
 
         self._fetch_metadata()
 
-    @abstractmethod
     def _fetch_metadata(self):
         """Fetch the circuit metadata from entitycore"""
-        pass
+        self.metadata = self.client.get_entity(self.circuit_id, entity_type=EntitycoreCircuit)
 
-    @abstractmethod
     def _fetch_assets(self):
         """Fetch the circuit files from entitycore and write to the disk storage"""
-        pass
+        assert self.metadata.id is not None
+        stage_circuit(self.client, model=self.metadata, output_dir=self.path, max_concurrent=8)
+
+        # --------- TODO remove this ---------------------------------------------------------------
+        config_file = self.path / CIRCUIT_CONFIG_NAME
+        with open(config_file, "r") as f:
+            config_data = json.load(f)
+
+        config_data["networks"]["edges"] = [
+            edge
+            for edge in config_data["networks"]["edges"]
+            if not (
+                "hippocampus" in edge["edges_file"].lower()
+                and "projections" in edge["edges_file"].lower()
+            )
+        ]
+
+        with open(config_file, "w") as f:
+            json.dump(config_data, f, indent=2)
+        # ------------------------------------------------------------------------------------------
+
+        logger.info(f"Circuit {self.circuit_id} fetched")
 
     def _remove_legacy_mod_files(self):
         """Remove MOD files superseded by BlueCelluLab's bundled ones.
@@ -92,43 +111,6 @@ class CircuitBase(ABC):
         except Exception:
             raise CircuitInitError()
 
-    def cleanup(self) -> None:
-        """Remove circuit files from storage. No-op by default."""
-        pass
-
     def is_fetched(self) -> bool:
         """Check if the circuit is in the storage"""
         return (self.path / READY_MARKER_FILE_NAME).exists()
-
-
-class Circuit(CircuitBase):
-    metadata: EntitycoreCircuit
-
-    def _fetch_metadata(self):
-        """Fetch the circuit metadata from entitycore"""
-        self.metadata = self.client.get_entity(self.circuit_id, entity_type=EntitycoreCircuit)
-
-    def _fetch_assets(self):
-        """Fetch the circuit files from entitycore and write to the disk storage"""
-        assert self.metadata.id is not None
-        stage_circuit(self.client, model=self.metadata, output_dir=self.path, max_concurrent=8)
-
-        # --------- TODO remove this ---------------------------------------------------------------
-        config_file = self.path / CIRCUIT_CONFIG_NAME
-        with open(config_file, "r") as f:
-            config_data = json.load(f)
-
-        config_data["networks"]["edges"] = [
-            edge
-            for edge in config_data["networks"]["edges"]
-            if not (
-                "hippocampus" in edge["edges_file"].lower()
-                and "projections" in edge["edges_file"].lower()
-            )
-        ]
-
-        with open(config_file, "w") as f:
-            json.dump(config_data, f, indent=2)
-        # ------------------------------------------------------------------------------------------
-
-        logger.info(f"Circuit {self.circuit_id} fetched")

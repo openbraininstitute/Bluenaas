@@ -9,12 +9,16 @@ from fastapi.testclient import TestClient
 from app.app import app
 
 DISABLED = (
-    ("POST", "/circuit/simulation/run"),
-    ("POST", "/circuit/simulation/run-batch"),
-    ("POST", "/ion-channel/build/run"),
-    ("GET", "/ion-channel/build/jobs/11111111-1111-1111-1111-111111111111"),
-    ("POST", "/single-neuron"),
-    ("POST", "/single-neuron/build/run"),
+    ("POST", "/circuit/simulation/run", "circuit_simulation"),
+    ("POST", "/circuit/simulation/run-batch", "circuit_simulation"),
+    ("POST", "/ion-channel/build/run", "ion_channel_fitting"),
+    (
+        "GET",
+        "/ion-channel/build/jobs/11111111-1111-1111-1111-111111111111",
+        "GET /declared/task/{job_id}",
+    ),
+    ("POST", "/single-neuron", "memodel_build"),
+    ("POST", "/single-neuron/build/run", "memodel_build"),
 )
 
 KEPT = (
@@ -33,13 +37,13 @@ class TestDisabledEndpoints(unittest.TestCase):
         self.client = TestClient(app)
 
     def test_launches_answer_gone_and_queue_nothing(self):
-        for method, path in DISABLED:
+        for method, path, replacement in DISABLED:
             with self.subTest(method=method, path=path), patch("rq.Queue.enqueue") as enqueue:
                 response = self.client.request(method, path)
 
                 self.assertEqual(response.status_code, 410)
                 self.assertEqual(response.json()["error_code"], "ENDPOINT_DISABLED")
-                self.assertIn("/declared/task/launch", response.json()["message"])
+                self.assertIn(replacement, response.json()["message"])
                 enqueue.assert_not_called()
 
     def test_the_other_single_neuron_routes_stay(self):

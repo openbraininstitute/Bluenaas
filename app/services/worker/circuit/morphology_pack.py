@@ -39,9 +39,8 @@ from app.infrastructure.storage.morphology_pack import (
 from app.utils.memory import memory_limit
 from app.utils.parallel import available_cpus
 
-# The scales Bluenaas simulates: they are staged whole into the circuit cache, as a simulation
-# stages them, so that a simulation of the circuit finds it there.
-SIMULATED_SCALES = frozenset({CircuitScale.pair, CircuitScale.small})
+# The scales staged whole into the circuit cache, not only the files a pack is built from
+WHOLE_STAGED_SCALES = frozenset({CircuitScale.pair, CircuitScale.small})
 
 
 def _slot() -> tuple[int, int]:
@@ -56,14 +55,13 @@ def _slot() -> tuple[int, int]:
 def _staged(circuit: EntitycoreCircuit, client: Client) -> Iterator[Path]:
     """The path of the circuit's config, with the files the pack is built from beside it."""
     assert circuit.id is not None
-    if circuit.scale in SIMULATED_SCALES:
-        simulated = Circuit(circuit.id, client=client)
-        simulated.init()
-        yield simulated.path / CIRCUIT_CONFIG_NAME
+    if circuit.scale in WHOLE_STAGED_SCALES:
+        whole = Circuit(circuit.id, client=client)
+        whole.init()
+        yield whole.path / CIRCUIT_CONFIG_NAME
         return
 
-    # Read where a simulation staged the circuit whole, but never written there: a partial stage
-    # marked ready would break the next simulation.
+    # Circuits of other scales that are in the cache were staged whole before
     cached = epoch_root(CacheKind.CIRCUIT) / "model" / uuid_subpath(circuit.id)
     if (cached / READY_MARKER_FILE_NAME).exists():
         yield cached / CIRCUIT_CONFIG_NAME

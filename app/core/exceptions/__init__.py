@@ -111,7 +111,3 @@ class SingleNeuronAssetError(_BaseMessageException):
 
 class EMCellMeshInitError(_BaseMessageException):
     default_message = "EMCellMesh instantiation failed"
-
-
-class JobFailedError(_BaseMessageException):
-    default_message = "Job failed"
