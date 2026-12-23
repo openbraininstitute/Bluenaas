@@ -1,9 +1,8 @@
-from typing import Annotated, List
+from typing import List
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
-from rq import Queue
 
 from app.domains.morphology import SynapsePlacementBody, SynapsePlacementResponse
 from app.core.api import ApiResponse
@@ -18,8 +17,7 @@ from app.domains.simulation import (
     StimulationItemResponse,
     StimulationPlotConfig,
 )
-from app.infrastructure.rq import JobQueue, queue_factory
-from app.routes.dependencies import ProjectContextDep, UserAuthDep
+from app.routes.dependencies import InteractiveQueueDep, ProjectContextDep, UserAuthDep
 from app.services.api.single_neuron.compatibility import check_compatibility_service
 from app.services.api.single_neuron.current_clamp_plot import (
     get_current_clamp_plot_data_response,
@@ -50,7 +48,7 @@ async def run_simulation(
     config: SingleNeuronSimulationConfig,
     project_context: ProjectContextDep,
     auth: UserAuthDep,
-    job_queue: Queue = Depends(queue_factory(JobQueue.INTERACTIVE)),
+    job_queue: InteractiveQueueDep,
 ):
     return await run_simulation_service(
         model_id,
@@ -84,8 +82,8 @@ async def place_synapses(
     params: SynapsePlacementBody,
     project_context: ProjectContextDep,
     auth: UserAuthDep,
+    job_queue: InteractiveQueueDep,
     model_id: UUID = Query(),
-    job_queue: Queue = Depends(queue_factory(JobQueue.INTERACTIVE)),
 ) -> JSONResponse:
     return await generate_synapses(
         model_id,
@@ -118,7 +116,7 @@ async def check_compatibility(
     body: CompatibilityCheckRequest,
     project_context: ProjectContextDep,
     auth: UserAuthDep,
-    job_queue: Queue = Depends(queue_factory(JobQueue.INTERACTIVE)),
+    job_queue: InteractiveQueueDep,
 ) -> ApiResponse[CompatibilityCheckResponse]:
     return await check_compatibility_service(
         body.morphology_id,
@@ -138,7 +136,7 @@ async def retrieve_morphology(
     model_id: UUID,
     auth: UserAuthDep,
     project_context: ProjectContextDep,
-    job_queue: Annotated[Queue, Depends(queue_factory(JobQueue.INTERACTIVE))],
+    job_queue: InteractiveQueueDep,
 ):
     return await get_morphology_service(
         model_id,
@@ -159,7 +157,7 @@ async def retrieve_stimulation_plot(
     config: StimulationPlotConfig,
     project_context: ProjectContextDep,
     auth: UserAuthDep,
-    job_queue: Queue = Depends(queue_factory(JobQueue.INTERACTIVE)),
+    job_queue: InteractiveQueueDep,
 ):
     return await get_current_clamp_plot_data_response(
         model_id,

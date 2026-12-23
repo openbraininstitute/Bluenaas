@@ -126,7 +126,7 @@ def build_job_id(epoch: str, asset_id: UUID, queue: JobQueue, *, regroup: bool =
     return f"{job_id}-regroup" if regroup else job_id
 
 
-def _build_version(job_id: str, epoch: str) -> int:
+def build_version(job_id: str, epoch: str) -> int:
     """The format a build job writes, from its id: one queued before a deploy writes the one before.
     This one's, where the id doesn't say."""
     version = job_id.removeprefix(f"lfp-summary-{epoch}-v").split("-", 1)[0]
@@ -145,7 +145,7 @@ def remove_build_leftovers(job: Job, connection, exc_type, exc_value, traceback)
     """
     try:
         epoch = job.kwargs["epoch"]
-        version = _build_version(job.id, epoch)
+        version = build_version(job.id, epoch)
         directory = summary_dir(epoch, UUID(str(job.kwargs["asset_id"])), version)
         for path in [directory / DIR_LOCK_FILE_NAME, *directory.glob("*.tmp")]:
             with suppress(FileNotFoundError):

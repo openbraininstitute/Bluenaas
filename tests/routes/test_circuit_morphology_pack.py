@@ -58,7 +58,7 @@ class TestMorphologyPackRoutes(MorphologyPackTestCase):
         sha256 = hashlib.sha256(CONTENT).hexdigest()
         (directory / PACK_FILE_NAME).write_bytes(CONTENT)
         write_pack_info(
-            directory, PackInfo(size=len(CONTENT), sha256=sha256, queue="interactive-1cpu-2gb")
+            directory, PackInfo(size=len(CONTENT), sha256=sha256, queue=JobQueue.INTERACTIVE)
         )
         (directory / READY_MARKER_FILE_NAME).touch()
         return sha256

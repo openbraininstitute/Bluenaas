@@ -118,6 +118,22 @@ class TestBuildLfpSummary(LfpSummaryTestCase):
         self.assertEqual(self.urls, [])
         self.assertFalse(self.directory().exists())
 
+    def test_a_build_queued_under_the_old_name_of_its_queue_builds_the_summary(self):
+        epoch = self.epoch()
+        job_id = build_job_id(epoch, self.asset_id, JobQueue.INTERACTIVE)
+
+        service.build_lfp_summary(
+            self.asset_id,
+            epoch=epoch,
+            queue=JobQueue("low"),
+            job_id=job_id.replace("interactive-1cpu-2gb", "low"),
+            url=URL,
+            size=self.report.stat().st_size,
+            nodes={},
+        )
+
+        self.assertTrue((self.directory() / READY_MARKER_FILE_NAME).exists())
+
     def test_a_build_writes_the_summary_its_index_and_info_then_ready(self):
         self.run_build()
 

@@ -51,7 +51,7 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
     def test_ready(self):
         circuit = circuit_of(100)
         directory = self.pack_dir_of(circuit.id)
-        write_pack_info(directory, PackInfo(size=12, sha256="abc", queue="interactive-1cpu-2gb"))
+        write_pack_info(directory, PackInfo(size=12, sha256="abc", queue=JobQueue.INTERACTIVE))
         (directory / READY_MARKER_FILE_NAME).touch()
 
         status = self.status_of(circuit)
@@ -165,9 +165,7 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
 
         def files_appear(directory):
             directory.mkdir(parents=True, exist_ok=True)
-            write_pack_info(
-                directory, PackInfo(size=12, sha256="abc", queue="interactive-1cpu-2gb")
-            )
+            write_pack_info(directory, PackInfo(size=12, sha256="abc", queue=JobQueue.INTERACTIVE))
             (directory / READY_MARKER_FILE_NAME).touch()
 
         with patch.object(service, "refresh_dirs", side_effect=files_appear):
@@ -300,7 +298,7 @@ class TestPackFile(MorphologyPackTestCase):
         sha256 = hashlib.sha256(self.CONTENT).hexdigest()
         (directory / PACK_FILE_NAME).write_bytes(self.CONTENT)
         write_pack_info(
-            directory, PackInfo(size=len(self.CONTENT), sha256=sha256, queue="interactive-1cpu-2gb")
+            directory, PackInfo(size=len(self.CONTENT), sha256=sha256, queue=JobQueue.INTERACTIVE)
         )
         if ready:
             (directory / READY_MARKER_FILE_NAME).touch()

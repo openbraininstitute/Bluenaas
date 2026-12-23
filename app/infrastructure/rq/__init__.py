@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Callable, Collection, Dict, Iterable
+from typing import Collection, Dict, Iterable
 from rq import Queue
 from rq import get_current_job
 from loguru import logger
@@ -31,13 +31,6 @@ CLEANUP_INTERVAL_SECONDS = 30
 _queues: Dict[JobQueue, Queue] = {
     queue_name: Queue(queue_name.value, connection=redis_client) for queue_name in JobQueue
 }
-
-
-def queue_factory(job_queue: JobQueue) -> Callable[[], Queue]:
-    def get_queue() -> Queue:
-        return _queues[job_queue]
-
-    return get_queue
 
 
 def get_queue(job_queue: JobQueue) -> Queue:

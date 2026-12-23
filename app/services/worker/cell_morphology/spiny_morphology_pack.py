@@ -148,7 +148,9 @@ def _build(
             return _Outcome.REFUSED
         except (_OverLimitError, SourceTooLargeError) as ex:
             if queue == JobQueue.INTERACTIVE:
-                logger.info(f"The spiny morphology pack of {asset_id} is too large for low: {ex}")
+                logger.info(
+                    f"The spiny morphology pack of {asset_id} is too large for {queue.value}: {ex}"
+                )
                 return _Outcome.TOO_LARGE_HERE
             write_no_pack(directory, NoSpinyMorphologyPackReason.TOO_LARGE, str(ex))
             return _Outcome.SETTLED
