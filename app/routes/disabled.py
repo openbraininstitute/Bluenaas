@@ -7,9 +7,20 @@ from app.core.exceptions import AppError, AppErrorCode, AppErrorResponse
 
 router = APIRouter(tags=["disabled"])
 
-_CIRCUIT_SIMULATION = 'POST /declared/task/launch with task_type "circuit_simulation"'
-_ION_CHANNEL_FITTING = 'POST /declared/task/launch with task_type "ion_channel_fitting"'
-_MEMODEL_BUILD = 'POST /declared/task/launch with task_type "memodel_build"'
+_LAUNCH = "Use obi-one instead: POST /declared/task/launch with task_type"
+_SIMULATION = (
+    f'{_LAUNCH} "circuit_simulation" for a circuit, '
+    '"single_neuron_synaptome_simulation_execution" for a synaptome, '
+    '"single_neuron_simulation_execution" for an ME-model or '
+    '"ion_channel_model_simulation_execution" for an ion channel model'
+)
+_ION_CHANNEL_FITTING = f'{_LAUNCH} "ion_channel_fitting"'
+_ION_CHANNEL_BUILD_STATUS = (
+    "A build launched here keeps running: read its status from entitycore, "
+    "GET /task-activity/{execution_id}. "
+    "For a build launched through obi-one, use its GET /declared/task/{job_id}"
+)
+_MEMODEL_BUILD = f'{_LAUNCH} "memodel_build"'
 
 
 def _disabled(message: str) -> Callable[[], None]:
@@ -23,15 +34,15 @@ def _disabled(message: str) -> Callable[[], None]:
     return endpoint
 
 
-for method, path, replacement in (
-    ("POST", "/circuit/simulation/run", _CIRCUIT_SIMULATION),
-    ("POST", "/circuit/simulation/run-batch", _CIRCUIT_SIMULATION),
+for method, path, instead in (
+    ("POST", "/circuit/simulation/run", _SIMULATION),
+    ("POST", "/circuit/simulation/run-batch", _SIMULATION),
     ("POST", "/ion-channel/build/run", _ION_CHANNEL_FITTING),
-    ("GET", "/ion-channel/build/jobs/{job_id}", "GET /declared/task/{job_id}"),
+    ("GET", "/ion-channel/build/jobs/{job_id}", _ION_CHANNEL_BUILD_STATUS),
     ("POST", "/single-neuron", _MEMODEL_BUILD),
     ("POST", "/single-neuron/build/run", _MEMODEL_BUILD),
 ):
-    message = f"This endpoint is disabled. Use obi-one instead: {replacement}"
+    message = f"This endpoint is disabled. {instead}"
     router.add_api_route(
         path,
         _disabled(message),
