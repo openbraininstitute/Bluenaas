@@ -3,7 +3,6 @@ name: Pre-merge Review
 on: [pull_request]
 
 permissions:
-  id-token: write
   contents: read
 
 jobs:
@@ -24,19 +23,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version-file: "pyproject.toml"
-
-      - name: Configure AWS credentials (CodeArtifact)
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: arn:aws:iam::985539765147:role/gh_codeartifact_read_all
-          aws-region: us-east-1
-
-      - name: Get CodeArtifact token
-        run: |
-          TOKEN=$(aws codeartifact get-authorization-token --domain openbraininstitute --query authorizationToken --output text)
-          echo "::add-mask::${TOKEN}"
-          echo "UV_INDEX_CODEARTIFACT_USERNAME=aws" >> $GITHUB_ENV
-          echo "UV_INDEX_CODEARTIFACT_PASSWORD=${TOKEN}" >> $GITHUB_ENV
 
       - name: Check requirements
         run: make check-deps

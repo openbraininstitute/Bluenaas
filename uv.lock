@@ -200,7 +200,6 @@ worker = [
     { name = "efel" },
     { name = "filelock" },
     { name = "h5py" },
-    { name = "ion-channel-builder" },
     { name = "libsonata" },
     { name = "morphio" },
     { name = "neurom" },
@@ -250,7 +249,6 @@ worker = [
     { name = "efel", specifier = "==5.7.27" },
     { name = "filelock", specifier = "==3.25.0" },
     { name = "h5py", specifier = "==3.16.0" },
-    { name = "ion-channel-builder", specifier = "==0.0.21", index = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" },
     { name = "libsonata", specifier = "==0.2.2" },
     { name = "morphio", specifier = "==3.4.2" },
     { name = "neurom", specifier = "==4.0.5" },
@@ -1213,23 +1211,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ion-channel-builder"
-version = "0.0.21"
-source = { registry = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/" }
-dependencies = [
-    { name = "efel" },
-    { name = "jinja2" },
-    { name = "matplotlib" },
-    { name = "neuron" },
-    { name = "numpy" },
-    { name = "palettable" },
-]
-sdist = { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ion-channel-builder/0.0.21/ion_channel_builder-0.0.21.tar.gz", hash = "sha512:d3046f7983ab3aa4fb4c9c29833bb69fcf76275ec84e6d3cf7186e7da04d0be66163642eb3a62a9795f8a6f7e9484620da9fead01d5aadbe52f0bf61d4237946", size = 119660, upload-time = "2026-10-08T14:20:01.335Z" }
-wheels = [
-    { url = "https://openbraininstitute-985539765147.d.codeartifact.us-east-1.amazonaws.com/pypi/pypi-prod/simple/ion-channel-builder/0.0.21/ion_channel_builder-0.0.21-py3-none-any.whl", hash = "sha512:b90c57a6f41fe5c551308ed43064f4b0fa42fea06e548648a65c2e944b4db2939d4884c4753b3566f8b70a227f5ca2fddfb601abd67098e64961877b8a4099a8", size = 120981, upload-time = "2026-10-08T14:20:00.959Z" },
-]
-
-[[package]]
 name = "ipython"
 version = "9.17.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1893,15 +1874,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/7d/fa/3944b40b07da9ce895c0e6303a5ab7d53da063554f534556b134a54d6093/packaging-26.3.tar.gz", hash = "sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79", size = 313412, upload-time = "2026-08-04T18:15:28.737Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl", hash = "sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c", size = 129956, upload-time = "2026-08-04T18:15:27.159Z" },
-]
-
-[[package]]
-name = "palettable"
-version = "3.3.3"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/dc/3d/a5854d60850485bff12f28abfe0e17f503e866763bed61aed4990b604530/palettable-3.3.3.tar.gz", hash = "sha256:094dd7d9a5fc1cca4854773e5c1fc6a315b33bd5b3a8f47064928facaf0490a8", size = 106639, upload-time = "2023-04-19T23:13:35.864Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cf/f7/3367feadd4ab56783b0971c9b7edfbdd68e0c70ce877949a5dd2117ed4a0/palettable-3.3.3-py2.py3-none-any.whl", hash = "sha256:74e9e7d7fe5a9be065e02397558ed1777b2df0b793a6f4ce1a5ee74f74fb0caa", size = 332251, upload-time = "2023-04-19T23:13:33.996Z" },
 ]
 
 [[package]]

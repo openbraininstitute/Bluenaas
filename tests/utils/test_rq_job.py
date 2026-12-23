@@ -1,230 +1,20 @@
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 
 from rq.job import JobStatus as RQJobStatus
 
 from app.constants import NULL_CID
-from app.core.exceptions import JobFailedError
-from app.utils.rq_job import _job_status_monitor
+from app.utils.rq_job import _stream_queue_position
 
 
-class TestJobStatusMonitor(unittest.TestCase):
-    """Test suite for _job_status_monitor function."""
+class TestStreamQueuePosition(unittest.TestCase):
+    """Test suite for _stream_queue_position function."""
 
     def setUp(self):
         """Set up test fixtures."""
         self.mock_job = Mock()
         self.mock_job.id = "test-job-123"
-
-    @patch("app.utils.rq_job.JobStream")
-    @patch("app.utils.rq_job.run_async")
-    def test_on_success_callback_executed_only_once(self, mock_run_async, mock_stream):
-        """Test that on_success callback is executed exactly once when job finishes."""
-
-        async def test():
-            on_success = AsyncMock()
-
-            # Simulate job going through states: QUEUED -> STARTED -> FINISHED -> FINISHED
-            status_sequence = [
-                RQJobStatus.QUEUED,
-                RQJobStatus.STARTED,
-                RQJobStatus.FINISHED,
-                RQJobStatus.FINISHED,  # Should not trigger callback again
-            ]
-
-            call_count = [0]
-
-            def get_status_side_effect():
-                idx = call_count[0]
-                call_count[0] += 1
-                if idx < len(status_sequence):
-                    return status_sequence[idx]
-                return RQJobStatus.FINISHED
-
-            async def run_async_side_effect(fn):
-                return fn()
-
-            mock_run_async.side_effect = run_async_side_effect
-            self.mock_job.get_status.side_effect = get_status_side_effect
-
-            await _job_status_monitor(
-                self.mock_job,
-                poll_interval=0.01,
-                on_success=on_success,
-            )
-
-            # Verify on_success was called exactly once
-            on_success.assert_called_once()
-
-        asyncio.run(test())
-
-    @patch("app.utils.rq_job.JobStream")
-    @patch("app.utils.rq_job.run_async")
-    def test_on_failure_callback_executed_only_once(self, mock_run_async, mock_stream):
-        """Test that on_failure callback is executed exactly once when job fails."""
-
-        async def test():
-            on_failure = AsyncMock()
-
-            # Simulate job going through states: QUEUED -> STARTED -> FAILED -> FAILED
-            status_sequence = [
-                RQJobStatus.QUEUED,
-                RQJobStatus.STARTED,
-                RQJobStatus.FAILED,
-                RQJobStatus.FAILED,  # Should not trigger callback again
-            ]
-
-            call_count = [0]
-
-            def get_status_side_effect():
-                idx = call_count[0]
-                call_count[0] += 1
-                if idx < len(status_sequence):
-                    return status_sequence[idx]
-                return RQJobStatus.FAILED
-
-            async def run_async_side_effect(fn):
-                return fn()
-
-            mock_run_async.side_effect = run_async_side_effect
-            self.mock_job.get_status.side_effect = get_status_side_effect
-
-            await _job_status_monitor(
-                self.mock_job,
-                poll_interval=0.01,
-                on_failure=on_failure,
-            )
-
-            on_failure.assert_called_once_with(JobFailedError)
-
-        asyncio.run(test())
-
-    @patch("app.utils.rq_job.JobStream")
-    @patch("app.utils.rq_job.run_async")
-    def test_on_start_callback_executed_only_first_time(self, mock_run_async, mock_stream):
-        """Test that on_start callback is executed only the first time job enters STARTED state."""
-
-        async def test():
-            on_start = AsyncMock()
-
-            # Simulate job going through states with STARTED appearing multiple times
-            status_sequence = [
-                RQJobStatus.QUEUED,
-                RQJobStatus.STARTED,  # Should trigger callback
-                RQJobStatus.STARTED,  # Should NOT trigger callback (same state)
-                RQJobStatus.STARTED,  # Should NOT trigger callback (same state)
-                RQJobStatus.FINISHED,
-            ]
-
-            call_count = [0]
-
-            def get_status_side_effect():
-                idx = call_count[0]
-                call_count[0] += 1
-                if idx < len(status_sequence):
-                    return status_sequence[idx]
-                return RQJobStatus.FINISHED
-
-            async def run_async_side_effect(fn):
-                return fn()
-
-            mock_run_async.side_effect = run_async_side_effect
-            self.mock_job.get_status.side_effect = get_status_side_effect
-
-            await _job_status_monitor(
-                self.mock_job,
-                poll_interval=0.01,
-                on_start=on_start,
-            )
-
-            # Verify on_start was called exactly once
-            on_start.assert_called_once()
-
-        asyncio.run(test())
-
-    @patch("app.utils.rq_job.JobStream")
-    @patch("app.utils.rq_job.run_async")
-    def test_all_callbacks_work_together(self, mock_run_async, mock_stream):
-        """Test that all callbacks work correctly when used together."""
-
-        async def test():
-            on_start = AsyncMock()
-            on_success = AsyncMock()
-            on_failure = AsyncMock()
-
-            status_sequence = [
-                RQJobStatus.SCHEDULED,
-                RQJobStatus.QUEUED,
-                RQJobStatus.STARTED,
-                RQJobStatus.STARTED,  # Should not trigger on_start again
-                RQJobStatus.FINISHED,
-            ]
-
-            call_count = [0]
-
-            def get_status_side_effect():
-                idx = call_count[0]
-                call_count[0] += 1
-                if idx < len(status_sequence):
-                    return status_sequence[idx]
-                return RQJobStatus.FINISHED
-
-            async def run_async_side_effect(fn):
-                return fn()
-
-            mock_run_async.side_effect = run_async_side_effect
-            self.mock_job.get_status.side_effect = get_status_side_effect
-
-            await _job_status_monitor(
-                self.mock_job,
-                poll_interval=0.01,
-                on_start=on_start,
-                on_success=on_success,
-                on_failure=on_failure,
-            )
-
-            # Verify callbacks were called correctly
-            on_start.assert_called_once()
-            on_success.assert_called_once()
-            on_failure.assert_not_called()
-
-        asyncio.run(test())
-
-    @patch("app.utils.rq_job.JobStream")
-    @patch("app.utils.rq_job.run_async")
-    def test_no_callbacks_when_none_provided(self, mock_run_async, mock_stream):
-        """Test that monitor works correctly when no callbacks are provided."""
-
-        async def test():
-            status_sequence = [
-                RQJobStatus.QUEUED,
-                RQJobStatus.STARTED,
-                RQJobStatus.FINISHED,
-            ]
-
-            call_count = [0]
-
-            def get_status_side_effect():
-                idx = call_count[0]
-                call_count[0] += 1
-                if idx < len(status_sequence):
-                    return status_sequence[idx]
-                return RQJobStatus.FINISHED
-
-            async def run_async_side_effect(fn):
-                return fn()
-
-            mock_run_async.side_effect = run_async_side_effect
-            self.mock_job.get_status.side_effect = get_status_side_effect
-
-            # Should not raise any exceptions
-            await _job_status_monitor(
-                self.mock_job,
-                poll_interval=0.01,
-            )
-
-        asyncio.run(test())
 
     @patch("app.utils.rq_job.JobStream")
     @patch("app.utils.rq_job.run_async")
@@ -265,7 +55,7 @@ class TestJobStatusMonitor(unittest.TestCase):
 
             mock_run_async.side_effect = run_async_router
 
-            await _job_status_monitor(
+            await _stream_queue_position(
                 self.mock_job,
                 poll_interval=0.01,
             )
@@ -285,104 +75,32 @@ class TestJobStatusMonitor(unittest.TestCase):
             mock_run_async.side_effect = Exception("Test error")
 
             # Should not raise exception, but log it
-            await _job_status_monitor(
+            await _stream_queue_position(
                 self.mock_job,
                 poll_interval=0.01,
             )
 
             # Verify error was logged
             mock_logger.error.assert_called_once()
-            assert "Error monitoring job status" in str(mock_logger.error.call_args)
+            assert "Error monitoring the queue position" in str(mock_logger.error.call_args)
 
         asyncio.run(test())
 
     @patch("app.utils.rq_job.JobStream")
     @patch("app.utils.rq_job.run_async")
-    def test_callback_execution_order_on_failure(self, mock_run_async, mock_stream):
-        """Test callback execution and state when job fails."""
+    def test_monitor_stops_once_the_job_left_the_queue(self, mock_run_async, mock_stream):
+        async def run_async_side_effect(fn):
+            return fn()
 
-        async def test():
-            on_start = AsyncMock()
-            on_failure = AsyncMock()
-            execution_order = []
+        mock_run_async.side_effect = run_async_side_effect
+        for status in (RQJobStatus.STARTED, RQJobStatus.FINISHED, RQJobStatus.FAILED, None):
+            with self.subTest(status=status):
+                job = Mock(id="test-job-123")
+                job.get_status.side_effect = [RQJobStatus.QUEUED, status]
 
-            async def track_start():
-                execution_order.append("start")
+                asyncio.run(_stream_queue_position(job, poll_interval=0.001))
 
-            async def track_failure(exc_type):
-                execution_order.append("failure")
-
-            on_start.side_effect = track_start
-            on_failure.side_effect = track_failure
-
-            status_sequence = [
-                RQJobStatus.QUEUED,
-                RQJobStatus.STARTED,
-                RQJobStatus.FAILED,
-            ]
-
-            call_count = [0]
-
-            def get_status_side_effect():
-                idx = call_count[0]
-                call_count[0] += 1
-                if idx < len(status_sequence):
-                    return status_sequence[idx]
-                return RQJobStatus.FAILED
-
-            # Mock run_async to actually execute the lambda
-            async def run_async_side_effect(fn):
-                return fn()
-
-            mock_run_async.side_effect = run_async_side_effect
-            self.mock_job.get_status.side_effect = get_status_side_effect
-
-            await _job_status_monitor(
-                self.mock_job,
-                poll_interval=0.01,
-                on_start=on_start,
-                on_failure=on_failure,
-            )
-
-            # Verify execution order
-            self.assertEqual(execution_order, ["start", "failure"])
-
-        asyncio.run(test())
-
-    @patch("app.utils.rq_job.JobStream")
-    @patch("app.utils.rq_job.run_async")
-    def test_monitor_stops_after_terminal_state(self, mock_run_async, mock_stream):
-        """Test that monitor stops polling after reaching a terminal state."""
-
-        async def test():
-            on_success = AsyncMock()
-
-            call_count = [0]
-
-            def get_status_side_effect():
-                call_count[0] += 1
-                if call_count[0] <= 3:
-                    return RQJobStatus.QUEUED
-                return RQJobStatus.FINISHED
-
-            # Mock run_async to actually execute the lambda
-            async def run_async_side_effect(fn):
-                return fn()
-
-            mock_run_async.side_effect = run_async_side_effect
-            self.mock_job.get_status.side_effect = get_status_side_effect
-
-            await _job_status_monitor(
-                self.mock_job,
-                poll_interval=0.01,
-                on_success=on_success,
-            )
-
-            # Should have made exactly 4 status calls (3 QUEUED + 1 FINISHED)
-            # and then stopped
-            self.assertEqual(call_count[0], 4)
-
-        asyncio.run(test())
+                self.assertEqual(job.get_status.call_count, 2)
 
 
 class TestDispatchCidPropagation(unittest.TestCase):
@@ -449,18 +167,14 @@ class TestDispatchCidPropagation(unittest.TestCase):
         self.assertIsNone(meta["cid"])
 
 
-class TestDispatchTimeout(unittest.TestCase):
+class TestJobDurationLimit(unittest.TestCase):
     def test_a_job_may_not_outlive_the_retired_cache_epochs(self):
-        from app.config.settings import settings
+        from app.config.settings import Settings, settings
         from app.constants import MAX_JOB_TIMEOUT
-        from app.utils.rq_job import dispatch
 
-        mock_queue = Mock()
+        with self.assertRaisesRegex(ValueError, "MAX_JOB_DURATION"):
+            Settings(MAX_JOB_DURATION=MAX_JOB_TIMEOUT + 1)
 
-        with self.assertRaises(ValueError):
-            asyncio.run(dispatch(mock_queue, "some.func", timeout=MAX_JOB_TIMEOUT + 1))
-
-        mock_queue.enqueue.assert_not_called()
         self.assertGreater(settings.CACHE_RETIRED_MAX_AGE, MAX_JOB_TIMEOUT)
 
 
@@ -474,7 +188,7 @@ class TestFailureSuccessHandlersCid(unittest.TestCase):
 
         job = Mock()
         job.id = "job-fail"
-        job.meta = {"cid": "xk9abr2m", "stream_ctx": None}
+        job.meta = {"cid": "xk9abr2m"}
 
         on_failure_default_handler(job, None, ValueError, ValueError("boom"), None)
 
@@ -487,7 +201,7 @@ class TestFailureSuccessHandlersCid(unittest.TestCase):
 
         job = Mock()
         job.id = "job-ok"
-        job.meta = {"cid": "ab3cd4ef", "stream_ctx": None}
+        job.meta = {"cid": "ab3cd4ef"}
 
         on_success_default_handler(job, None, "result")
 
@@ -500,7 +214,7 @@ class TestFailureSuccessHandlersCid(unittest.TestCase):
 
         job = Mock()
         job.id = "job-no-cid"
-        job.meta = {"stream_ctx": None}
+        job.meta = {}
 
         on_failure_default_handler(job, None, ValueError, ValueError("boom"), None)
 
