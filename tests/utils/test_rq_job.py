@@ -5,11 +5,11 @@ from unittest.mock import Mock, patch
 from rq.job import JobStatus as RQJobStatus
 
 from app.constants import NULL_CID
-from app.utils.rq_job import _job_status_monitor
+from app.utils.rq_job import _stream_queue_position
 
 
-class TestJobStatusMonitor(unittest.TestCase):
-    """Test suite for _job_status_monitor function."""
+class TestStreamQueuePosition(unittest.TestCase):
+    """Test suite for _stream_queue_position function."""
 
     def setUp(self):
         """Set up test fixtures."""
@@ -55,7 +55,7 @@ class TestJobStatusMonitor(unittest.TestCase):
 
             mock_run_async.side_effect = run_async_router
 
-            await _job_status_monitor(
+            await _stream_queue_position(
                 self.mock_job,
                 poll_interval=0.01,
             )
@@ -75,39 +75,32 @@ class TestJobStatusMonitor(unittest.TestCase):
             mock_run_async.side_effect = Exception("Test error")
 
             # Should not raise exception, but log it
-            await _job_status_monitor(
+            await _stream_queue_position(
                 self.mock_job,
                 poll_interval=0.01,
             )
 
             # Verify error was logged
             mock_logger.error.assert_called_once()
-            assert "Error monitoring job status" in str(mock_logger.error.call_args)
+            assert "Error monitoring the queue position" in str(mock_logger.error.call_args)
 
         asyncio.run(test())
 
     @patch("app.utils.rq_job.JobStream")
     @patch("app.utils.rq_job.run_async")
-    def test_monitor_stops_after_terminal_state(self, mock_run_async, mock_stream):
+    def test_monitor_stops_once_the_job_left_the_queue(self, mock_run_async, mock_stream):
         async def run_async_side_effect(fn):
             return fn()
 
         mock_run_async.side_effect = run_async_side_effect
-        running = [
-            RQJobStatus.SCHEDULED,
-            RQJobStatus.DEFERRED,
-            RQJobStatus.QUEUED,
-            RQJobStatus.STARTED,
-        ]
-
-        for terminal in (RQJobStatus.FINISHED, RQJobStatus.FAILED, RQJobStatus.CANCELED):
-            with self.subTest(terminal=terminal):
+        for status in (RQJobStatus.STARTED, RQJobStatus.FINISHED, RQJobStatus.FAILED, None):
+            with self.subTest(status=status):
                 job = Mock(id="test-job-123")
-                job.get_status.side_effect = [*running, terminal]
+                job.get_status.side_effect = [RQJobStatus.QUEUED, status]
 
-                asyncio.run(_job_status_monitor(job, poll_interval=0.001))
+                asyncio.run(_stream_queue_position(job, poll_interval=0.001))
 
-                self.assertEqual(job.get_status.call_count, len(running) + 1)
+                self.assertEqual(job.get_status.call_count, 2)
 
 
 class TestDispatchCidPropagation(unittest.TestCase):
@@ -174,18 +167,14 @@ class TestDispatchCidPropagation(unittest.TestCase):
         self.assertIsNone(meta["cid"])
 
 
-class TestDispatchTimeout(unittest.TestCase):
+class TestJobDurationLimit(unittest.TestCase):
     def test_a_job_may_not_outlive_the_retired_cache_epochs(self):
-        from app.config.settings import settings
+        from app.config.settings import Settings, settings
         from app.constants import MAX_JOB_TIMEOUT
-        from app.utils.rq_job import dispatch
 
-        mock_queue = Mock()
+        with self.assertRaisesRegex(ValueError, "MAX_JOB_DURATION"):
+            Settings(MAX_JOB_DURATION=MAX_JOB_TIMEOUT + 1)
 
-        with self.assertRaises(ValueError):
-            asyncio.run(dispatch(mock_queue, "some.func", timeout=MAX_JOB_TIMEOUT + 1))
-
-        mock_queue.enqueue.assert_not_called()
         self.assertGreater(settings.CACHE_RETIRED_MAX_AGE, MAX_JOB_TIMEOUT)
 
 

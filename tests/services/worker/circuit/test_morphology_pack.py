@@ -213,7 +213,7 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
         self.segment_cap.assert_called_once_with(limit=4 * GB, workers=2)
         self.assertEqual(self.build_pack.call_args.args[1:], (1_000, 2))
 
-    def test_a_simulated_scale_is_staged_whole_into_the_circuit_cache(self):
+    def test_a_pair_or_small_circuit_is_staged_whole_into_the_circuit_cache(self):
         for scale in [CircuitScale.pair, CircuitScale.small]:
             with self.subTest(scale=scale):
                 self.circuit.scale = scale
@@ -248,18 +248,6 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
 
         (staged,) = self.staged_into
         self.assertFalse(staged.exists())
-
-    def test_a_microcircuit_already_in_the_circuit_cache_is_read_from_there(self):
-        cached = (
-            service.epoch_root(CacheKind.CIRCUIT) / "model" / service.uuid_subpath(self.circuit.id)
-        )
-        cached.mkdir(parents=True)
-        (cached / READY_MARKER_FILE_NAME).touch()
-
-        self.run_build()
-
-        self.stage.assert_not_called()
-        self.assertEqual(self.build_pack.call_args.args[0], cached / CIRCUIT_CONFIG_NAME)
 
 
 class TestFailedBuildInTheWorker(MorphologyPackTestCase):

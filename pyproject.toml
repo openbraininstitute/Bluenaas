@@ -1,7 +1,7 @@
 [project]
 name = "bluenaas"
 version = "0.1.0"
-description = "Service to launch and manage single cell and small network neuron simulations"
+description = "Service for single neuron simulations and synaptomes, circuit morphology packs and LFP summaries"
 license = "Apache-2.0"
 authors = [
     { name = "Open Brain Institute", email = "info@openbraininstitute.org" }
@@ -58,11 +58,6 @@ types = [
 ]
 
 [tool.pyright]
-exclude = [
-    ".venv",
-    "**/__pycache__",
-    "**/.*",
-]
 reportCallIssue = "warning"
 
 [tool.pytest.ini_options]

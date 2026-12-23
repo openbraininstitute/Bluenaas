@@ -9,7 +9,7 @@ from rq.job import Job
 from rq.job import JobStatus as RQJobStatus
 
 from app.config.settings import settings
-from app.constants import MAX_JOB_TIMEOUT, NULL_CID
+from app.constants import NULL_CID
 from app.context import cid_var
 from app.core.job_stream import JobStatus, JobStream
 from app.domains.stream_message import Message, MessageAdapter, MessageType
@@ -20,7 +20,7 @@ from app.utils.streaming import compose_key
 FunctionReferenceType = TypeVar("FunctionReferenceType", str, Callable[..., Any])
 
 
-async def _job_status_monitor(
+async def _stream_queue_position(
     job: Job,
     *,
     poll_interval: float = 3.0,
@@ -30,27 +30,17 @@ async def _job_status_monitor(
     last_queue_position: int | None = None
 
     try:
-        while True:
-            # Stop monitoring if the job is in a terminal state.
-
-            status = await run_async(lambda: job.get_status())
-
-            match status:
-                case RQJobStatus.QUEUED:
-                    position = await run_async(lambda: job.get_position())
-                    if position and position != last_queue_position:
-                        stream.send_status(JobStatus.pending, str(position))
-                        last_queue_position = position
-                case RQJobStatus.SCHEDULED | RQJobStatus.DEFERRED | RQJobStatus.STARTED:
-                    pass
-                case _:
-                    break
+        while await run_async(lambda: job.get_status()) == RQJobStatus.QUEUED:
+            position = await run_async(lambda: job.get_position())
+            if position and position != last_queue_position:
+                stream.send_status(JobStatus.pending, str(position))
+                last_queue_position = position
 
             await asyncio.sleep(poll_interval)
 
     except Exception as e:
         # Log error but don't crash the thread
-        logger.error(f"Error monitoring job status for job {job.id}: {e}")
+        logger.error(f"Error monitoring the queue position of job {job.id}: {e}")
 
 
 def _job_cid(job) -> str:
@@ -85,19 +75,9 @@ async def dispatch(
     fn: FunctionReferenceType,
     *,
     job_args: tuple = (),
-    job_id: str | None = None,
     job_kwargs: dict = {},
-    meta: dict = {},
-    result_ttl: int | None = None,
-    timeout: int = settings.MAX_JOB_DURATION,
 ) -> tuple[Job, AsyncGenerator[Any, Any]]:
-    if timeout > MAX_JOB_TIMEOUT:
-        # The cache epochs the job uses could be deleted while it is still running
-        raise ValueError(f"Job timeout {timeout}s is over the limit of {MAX_JOB_TIMEOUT}s")
-
-    if job_id is None:
-        job_id = str(uuid4())
-
+    job_id = str(uuid4())
     stream_key = compose_key(job_id)
     read_stream = redis_stream_reader(stream_key)
 
@@ -111,12 +91,8 @@ async def dispatch(
             *job_args,
             **job_kwargs,
             job_id=job_id,
-            job_timeout=timeout,
-            meta={
-                **meta,
-                "cid": cid,
-            },
-            result_ttl=result_ttl,
+            job_timeout=settings.MAX_JOB_DURATION,
+            meta={"cid": cid},
             # Default handlers only stream status updates
             on_failure=on_failure_default_handler,
             on_success=on_success_default_handler,
@@ -125,7 +101,7 @@ async def dispatch(
 
     await run_async(lambda: write_stream.send_status(JobStatus.pending))
 
-    asyncio.create_task(_job_status_monitor(job))
+    asyncio.create_task(_stream_queue_position(job))
 
     return job, read_stream
 

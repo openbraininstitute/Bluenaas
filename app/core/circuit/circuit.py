@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from uuid import UUID
 
 from entitysdk.client import Client
 from entitysdk.models import Circuit as EntitycoreCircuit
@@ -19,26 +18,18 @@ from app.infrastructure.storage import get_circuit_location
 
 
 class Circuit:
-    circuit_id: UUID
     metadata: EntitycoreCircuit
-    initialized: bool = False
     path: Path
 
-    def __init__(self, circuit_id: UUID, *, client: Client):
-        self.circuit_id = circuit_id
-        self.path = get_circuit_location(circuit_id)
+    def __init__(self, metadata: EntitycoreCircuit, *, client: Client):
+        assert metadata.id is not None
+        self.metadata = metadata
+        self.path = get_circuit_location(metadata.id)
 
         self.client = client
 
-        self._fetch_metadata()
-
-    def _fetch_metadata(self):
-        """Fetch the circuit metadata from entitycore"""
-        self.metadata = self.client.get_entity(self.circuit_id, entity_type=EntitycoreCircuit)
-
     def _fetch_assets(self):
         """Fetch the circuit files from entitycore and write to the disk storage"""
-        assert self.metadata.id is not None
         stage_circuit(self.client, model=self.metadata, output_dir=self.path, max_concurrent=8)
 
         # --------- TODO remove this ---------------------------------------------------------------
@@ -59,7 +50,7 @@ class Circuit:
             json.dump(config_data, f, indent=2)
         # ------------------------------------------------------------------------------------------
 
-        logger.info(f"Circuit {self.circuit_id} fetched")
+        logger.info(f"Circuit {self.metadata.id} fetched")
 
     def _remove_legacy_mod_files(self):
         """Remove MOD files superseded by BlueCelluLab's bundled ones.
@@ -81,15 +72,10 @@ class Circuit:
 
     def init(self):
         """Fetch circuit assets and compile MOD files"""
-        if self.initialized:
-            logger.warning("Circuit already initialized")
-            return
-
         ready_marker = self.path / READY_MARKER_FILE_NAME
 
         if ready_marker.exists():
             logger.debug("Found existing circuit in the storage")
-            self.initialized = True
             return
 
         lock = FileLock(self.path / DIR_LOCK_FILE_NAME)
@@ -101,7 +87,6 @@ class Circuit:
                 # while the current one was waiting for the lock.
                 if ready_marker.exists():
                     logger.debug("Found existing circuit in the storage")
-                    self.initialized = True
                     return
 
                 self._fetch_assets()
@@ -110,7 +95,3 @@ class Circuit:
                 ready_marker.touch()
         except Exception:
             raise CircuitInitError()
-
-    def is_fetched(self) -> bool:
-        """Check if the circuit is in the storage"""
-        return (self.path / READY_MARKER_FILE_NAME).exists()

@@ -106,5 +106,12 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def validate_max_job_duration(self) -> Self:
+        # The cache epochs a job uses could be deleted while it is still running
+        if self.MAX_JOB_DURATION > MAX_JOB_TIMEOUT:
+            raise ValueError(f"MAX_JOB_DURATION is over the limit of {MAX_JOB_TIMEOUT}s")
+        return self
+
 
 settings = Settings()
