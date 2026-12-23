@@ -68,8 +68,8 @@ The queues, by the circuit's `number_neurons`:
 | Neurons | What happens |
 | --- | --- |
 | a single neuron, or over 170,000 | Refused, nothing queued |
-| up to 2,000 | A build on `low`, in one worker's share of its task. Over that share, it is moved to `4cpu-16gb` |
-| over 2,000 | A build on `4cpu-16gb`, a task to itself. Over the cap, built again at the coarser two levels. Over the cap there too, `.no-pack` says too large |
+| up to 2,000 | A build on `interactive-1cpu-2gb`, in one worker's share of its task. Over that share, it is moved to `ondemand-4cpu-16gb` |
+| over 2,000 | A build on `ondemand-4cpu-16gb`, a task to itself. Over the cap, built again at the coarser two levels. Over the cap there too, `.no-pack` says too large |
 
 A build that fails is retried once, then reported `failed` for a day. A build whose worker died is failed or retried by the next `POST`, which cleans up the registries of started jobs; its failure callback frees the lock and removes the partial files.
 
@@ -96,7 +96,7 @@ A build that fails is retried once, then reported `failed` for a day. A build wh
 | Name | Where | Value | What it sets |
 | --- | --- | --- | --- |
 | `LEVELS` | `geometry` | 0.125 µm; 0.25 µm; 1 µm with end branches under 5 µm pruned | The levels a pack holds, finest first |
-| `COARSER_LEVELS` | `geometry` | 0.25 µm; 1 µm with end branches under 5 µm pruned | The levels of a circuit whose `LEVELS` are over the cap on `4cpu-16gb` ([ADR 0020](adr/0020-coarser-levels-over-the-cap.md)) |
+| `COARSER_LEVELS` | `geometry` | 0.25 µm; 1 µm with end branches under 5 µm pruned | The levels of a circuit whose `LEVELS` are over the cap on `ondemand-4cpu-16gb` ([ADR 0020](adr/0020-coarser-levels-over-the-cap.md)) |
 | `GRID_UM` | `codec` | 0.025 | The grid step in micrometres |
 | `RADIUS_STEPS` | `codec` | 16 | Radius steps an octave |
 | `SMALLEST_RADIUS_UM` | `codec` | 1/1024 | The least radius stored, so that its logarithm is finite |
@@ -118,7 +118,7 @@ A build that fails is retried once, then reported `failed` for a day. A build wh
 min(MAX_SEGMENTS, (memory left - BASE_BYTES - BYTES_A_WORKER * max(0, processes - 2)) // BYTES_A_SEGMENT)
 ```
 
-The memory left is the container's cgroup limit, or the machine's memory, less what the process holds. A build whose levels come to more segments than that stops at the first morphology past it, with `PackTooLargeError`, a `NoPackError`. The job on `4cpu-16gb` then builds again at `COARSER_LEVELS`.
+The memory left is the container's cgroup limit, or the machine's memory, less what the process holds. A build whose levels come to more segments than that stops at the first morphology past it, with `PackTooLargeError`, a `NoPackError`. The job on `ondemand-4cpu-16gb` then builds again at `COARSER_LEVELS`.
 
 ## What a pack does not hold
 

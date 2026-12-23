@@ -50,7 +50,7 @@ async def run_simulation(
     config: SingleNeuronSimulationConfig,
     project_context: ProjectContextDep,
     auth: UserAuthDep,
-    job_queue: Queue = Depends(queue_factory(JobQueue.MEDIUM)),
+    job_queue: Queue = Depends(queue_factory(JobQueue.INTERACTIVE)),
 ):
     return await run_simulation_service(
         model_id,
@@ -85,7 +85,7 @@ async def place_synapses(
     project_context: ProjectContextDep,
     auth: UserAuthDep,
     model_id: UUID = Query(),
-    job_queue: Queue = Depends(queue_factory(JobQueue.HIGH)),
+    job_queue: Queue = Depends(queue_factory(JobQueue.INTERACTIVE)),
 ) -> JSONResponse:
     return await generate_synapses(
         model_id,
@@ -118,7 +118,7 @@ async def check_compatibility(
     body: CompatibilityCheckRequest,
     project_context: ProjectContextDep,
     auth: UserAuthDep,
-    job_queue: Queue = Depends(queue_factory(JobQueue.HIGH)),
+    job_queue: Queue = Depends(queue_factory(JobQueue.INTERACTIVE)),
 ) -> ApiResponse[CompatibilityCheckResponse]:
     return await check_compatibility_service(
         body.morphology_id,
@@ -138,7 +138,7 @@ async def retrieve_morphology(
     model_id: UUID,
     auth: UserAuthDep,
     project_context: ProjectContextDep,
-    job_queue: Annotated[Queue, Depends(queue_factory(JobQueue.HIGH))],
+    job_queue: Annotated[Queue, Depends(queue_factory(JobQueue.INTERACTIVE))],
 ):
     return await get_morphology_service(
         model_id,
@@ -159,7 +159,7 @@ async def retrieve_stimulation_plot(
     config: StimulationPlotConfig,
     project_context: ProjectContextDep,
     auth: UserAuthDep,
-    job_queue: Queue = Depends(queue_factory(JobQueue.HIGH)),
+    job_queue: Queue = Depends(queue_factory(JobQueue.INTERACTIVE)),
 ):
     return await get_current_clamp_plot_data_response(
         model_id,

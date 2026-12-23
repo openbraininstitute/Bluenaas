@@ -74,7 +74,7 @@ class TestBuildLfpSummary(LfpSummaryTestCase):
     def run_build(
         self,
         epoch: str | None = None,
-        queue: JobQueue = JobQueue.LOW,
+        queue: JobQueue = JobQueue.INTERACTIVE,
         url: str = URL,
         nodes: dict[str, str] | None = None,
         groups_unavailable: GroupsUnavailable | None = None,
@@ -103,12 +103,12 @@ class TestBuildLfpSummary(LfpSummaryTestCase):
 
     def test_a_build_queued_for_another_format_builds_nothing(self):
         epoch = self.epoch()
-        job_id = build_job_id(epoch, self.asset_id, JobQueue.LOW)
+        job_id = build_job_id(epoch, self.asset_id, JobQueue.INTERACTIVE)
 
         service.build_lfp_summary(
             self.asset_id,
             epoch=epoch,
-            queue=JobQueue.LOW,
+            queue=JobQueue.INTERACTIVE,
             job_id=job_id.replace(f"-v{FORMAT_VERSION}-", f"-v{FORMAT_VERSION - 1}-"),
             url=URL,
             size=self.report.stat().st_size,
@@ -199,8 +199,8 @@ class TestBuildLfpSummary(LfpSummaryTestCase):
         with patch.object(service, "memory_limit", return_value=1):
             self.run_build(nodes={"pop": NODES_URL}, regroup=True)
 
-        job = get_queue(JobQueue.CPU4_MEM16).fetch_job(
-            build_job_id(self.epoch(), self.asset_id, JobQueue.CPU4_MEM16, regroup=True)
+        job = get_queue(JobQueue.ONDEMAND).fetch_job(
+            build_job_id(self.epoch(), self.asset_id, JobQueue.ONDEMAND, regroup=True)
         )
         self.assertTrue(job.kwargs["regroup"])
 
@@ -270,8 +270,8 @@ class TestBuildLfpSummary(LfpSummaryTestCase):
         with patch.object(service, "memory_limit", return_value=1):
             self.run_build(nodes={"pop": NODES_URL})
 
-        job = get_queue(JobQueue.CPU4_MEM16).fetch_job(
-            build_job_id(self.epoch(), self.asset_id, JobQueue.CPU4_MEM16)
+        job = get_queue(JobQueue.ONDEMAND).fetch_job(
+            build_job_id(self.epoch(), self.asset_id, JobQueue.ONDEMAND)
         )
         self.assertEqual(job.kwargs["nodes"], {"pop": NODES_URL})
 
@@ -313,17 +313,17 @@ class TestBuildLfpSummary(LfpSummaryTestCase):
         self.assertFalse((directory / NO_SUMMARY_FILE_NAME).exists())
         self.assertFalse((directory / DIR_LOCK_FILE_NAME).exists())
         self.assertEqual(
-            self.queued_ids(JobQueue.CPU4_MEM16),
-            [build_job_id(self.epoch(), self.asset_id, JobQueue.CPU4_MEM16)],
+            self.queued_ids(JobQueue.ONDEMAND),
+            [build_job_id(self.epoch(), self.asset_id, JobQueue.ONDEMAND)],
         )
 
     def test_a_summary_over_the_memory_of_the_larger_queue_is_refused(self):
         with patch.object(service, "memory_limit", return_value=1):
-            self.run_build(queue=JobQueue.CPU4_MEM16)
+            self.run_build(queue=JobQueue.ONDEMAND)
 
         marker = json.loads((self.directory() / NO_SUMMARY_FILE_NAME).read_text())
         self.assertEqual(marker["reason"], NoSummaryReason.TOO_LARGE.value)
-        self.assertEqual(self.queued_ids(JobQueue.CPU4_MEM16), [])
+        self.assertEqual(self.queued_ids(JobQueue.ONDEMAND), [])
 
     def url_with(self, seconds_left: int) -> str:
         lifetime = 6 * 3600
@@ -363,7 +363,7 @@ class TestBuildJob(LfpSummaryTestCase):
     def test_a_queued_job_runs_with_all_it_was_queued_with(self):
         asset_id = uuid4()
         job = enqueue_build(
-            JobQueue.LOW,
+            JobQueue.INTERACTIVE,
             epoch=self.epoch(),
             asset_id=asset_id,
             url="https://bucket.s3/report.h5",
@@ -378,11 +378,11 @@ class TestBuildJob(LfpSummaryTestCase):
             patch.object(handler, "build_lfp_summary") as build,
             patch.object(handler, "get_current_job_id", return_value=job.id),
         ):
-            handler.build(**get_queue(JobQueue.LOW).fetch_job(job.id).kwargs)
+            handler.build(**get_queue(JobQueue.INTERACTIVE).fetch_job(job.id).kwargs)
 
         kwargs = build.call_args.kwargs
         self.assertEqual(build.call_args.args, (asset_id,))
-        self.assertEqual(kwargs["queue"], JobQueue.LOW)
+        self.assertEqual(kwargs["queue"], JobQueue.INTERACTIVE)
         self.assertEqual(kwargs["groups_unavailable"], GroupsUnavailable.CIRCUIT_NOT_READABLE)
         self.assertTrue(kwargs["regroup"])
 
@@ -390,7 +390,7 @@ class TestBuildJob(LfpSummaryTestCase):
         epoch = self.epoch()
         asset_id = uuid4()
         kwargs = {"epoch": epoch, "asset_id": asset_id}
-        job = SimpleNamespace(id=build_job_id(epoch, asset_id, JobQueue.LOW), kwargs=kwargs)
+        job = SimpleNamespace(id=build_job_id(epoch, asset_id, JobQueue.INTERACTIVE), kwargs=kwargs)
         before = SimpleNamespace(
             id=job.id.replace(f"-v{FORMAT_VERSION}-", f"-v{FORMAT_VERSION - 1}-"), kwargs=kwargs
         )

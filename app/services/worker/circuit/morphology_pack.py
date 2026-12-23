@@ -83,7 +83,7 @@ def _pack_of(
             config_path, segment_cap(limit=memory, workers=workers), workers
         )
     except PackTooLargeError:
-        if queue == JobQueue.LOW:
+        if queue == JobQueue.INTERACTIVE:
             raise
         logger.info(f"The morphology pack of {circuit_id} is built at its coarser levels")
     # Out of the except, so that the first build's memory is freed before the cap is worked out
@@ -109,7 +109,7 @@ def _build(
         with _staged(circuit, client) as config_path:
             pack = _pack_of(circuit_id, config_path, queue, memory, workers)
     except PackTooLargeError as ex:
-        if queue == JobQueue.LOW:
+        if queue == JobQueue.INTERACTIVE:
             logger.info(f"The morphology pack of {circuit_id} is too large for {queue.value}")
             return True
         write_no_pack(directory, NoPackReason.TOO_LARGE, str(ex))
@@ -141,7 +141,7 @@ def build_circuit_morphology_pack(
 ) -> None:
     """Build the circuit's pack into the cache, unless it is there or another build holds it.
 
-    A build on `low` that goes over its worker's share of the memory is moved to `4cpu-16gb`.
+    A build on `INTERACTIVE` that goes over its worker's share of the memory is moved to `ONDEMAND`.
     """
     if current_epoch(CacheKind.MORPHOLOGY_PACK) != epoch:
         # The next request for the pack queues it in the new epoch
@@ -176,7 +176,7 @@ def build_circuit_morphology_pack(
     if too_large:
         # Queued once the lock is free, so the larger build doesn't find it held
         enqueue_build(
-            JobQueue.CPU4_MEM16,
+            JobQueue.ONDEMAND,
             epoch=epoch,
             circuit_id=circuit_id,
             access_token=access_token,

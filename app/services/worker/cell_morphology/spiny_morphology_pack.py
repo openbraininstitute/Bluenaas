@@ -147,7 +147,7 @@ def _build(
                 raise
             return _Outcome.REFUSED
         except (_OverLimitError, SourceTooLargeError) as ex:
-            if queue == JobQueue.LOW:
+            if queue == JobQueue.INTERACTIVE:
                 logger.info(f"The spiny morphology pack of {asset_id} is too large for low: {ex}")
                 return _Outcome.TOO_LARGE_HERE
             write_no_pack(directory, NoSpinyMorphologyPackReason.TOO_LARGE, str(ex))
@@ -200,7 +200,7 @@ def build_spiny_morphology_pack(
     """Build the pack of the morphology's spines asset into the cache, unless it is there or
     another build holds it.
 
-    A build on `low` of a file over what it takes is moved to `4cpu-16gb`.
+    A build on `INTERACTIVE` of a file over what it takes is moved to `ONDEMAND`.
     """
     if version != SPINY_MORPHOLOGY_PACK_VERSION:
         # Queued by a server of another release: the next request queues it for this one
@@ -254,7 +254,7 @@ def build_spiny_morphology_pack(
     elif outcome == _Outcome.TOO_LARGE_HERE:
         # Queued once the lock is free, so the larger build doesn't find it held
         enqueue_build(
-            JobQueue.CPU4_MEM16,
+            JobQueue.ONDEMAND,
             epoch=epoch,
             morphology_id=morphology_id,
             asset_id=asset_id,

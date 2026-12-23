@@ -43,15 +43,15 @@ INDEX_FILE_NAME = "index.json"
 SUMMARY_INFO_FILE_NAME = "summary.json"
 NO_SUMMARY_FILE_NAME = ".no-summary"
 
-# Reports up to this size are summarised on `low`, in one worker's share of a shared task, and
-# moved to `4cpu-16gb` where the summary takes more memory than that
+# Reports up to this size are summarised on `INTERACTIVE`, in one worker's share of a shared task,
+# and moved to `ONDEMAND` where the summary takes more memory than that
 SMALL_REPORT_BYTES = 2**30
 # No summary is made of a larger report: at about 0.5 GB/s, a build would near the job timeout
 MAX_REPORT_BYTES = 1_000 * 2**30
 # The slow end of reading a report from S3, for how long a build needs its URL
 READ_BYTES_PER_SECOND = 250_000_000
 
-BUILD_QUEUES = (JobQueue.LOW, JobQueue.CPU4_MEM16)
+BUILD_QUEUES = (JobQueue.INTERACTIVE, JobQueue.ONDEMAND)
 
 # A build that failed after its retry is not tried again for this long. What always fails is
 # refused instead, so a failure is mostly passing, and a retry costs one read of the report.
@@ -134,7 +134,7 @@ def _build_version(job_id: str, epoch: str) -> int:
 
 
 def build_queue(report_bytes: int) -> JobQueue:
-    return JobQueue.LOW if report_bytes <= SMALL_REPORT_BYTES else JobQueue.CPU4_MEM16
+    return JobQueue.INTERACTIVE if report_bytes <= SMALL_REPORT_BYTES else JobQueue.ONDEMAND
 
 
 def remove_build_leftovers(job: Job, connection, exc_type, exc_value, traceback) -> None:

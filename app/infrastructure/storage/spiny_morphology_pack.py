@@ -42,20 +42,20 @@ PACK_FILE_NAME = "pack.smpack"
 PACK_INFO_FILE_NAME = "pack.json"
 NO_PACK_FILE_NAME = ".no-pack"
 
-# Files up to this size are built on `low`, in one worker's share of a shared task: one of 282 MB
-# peaks at 0.72 GB
+# Files up to this size are built on `INTERACTIVE`, in one worker's share of a shared task: one of
+# 282 MB peaks at 0.72 GB
 SMALL_SOURCE_BYTES = 300 * 2**20
 # No pack is built of a larger file
 MAX_SOURCE_BYTES = 2 * 2**30
 
 # The most bytes a build's file may be read into, as h5py reads it, by queue. Files are
 # gzip-compressed: the sample of 282 MB holds 487 MB of data and peaks at 0.72 GB, 1.5 times its
-# data. A file at the limit of `low` holding as much would peak near 0.9 GB; `4cpu-16gb` allows
-# three times a 2 GiB file, about 9 GB at the peak.
+# data. A file at the limit of `INTERACTIVE` holding as much would peak near 0.9 GB; `ONDEMAND`
+# allows three times a 2 GiB file, about 9 GB at the peak.
 SMALL_SOURCE_DATA_BYTES = 2 * SMALL_SOURCE_BYTES
 MAX_SOURCE_DATA_BYTES = 3 * MAX_SOURCE_BYTES
 
-BUILD_QUEUES = (JobQueue.LOW, JobQueue.CPU4_MEM16)
+BUILD_QUEUES = (JobQueue.INTERACTIVE, JobQueue.ONDEMAND)
 
 # A build that failed after its retry is not tried again for this long. Files that can't be read
 # are refused, so what fails here is mostly transient
@@ -134,21 +134,21 @@ def write_no_pack(directory: Path, reason: NoSpinyMorphologyPackReason, details:
 
 
 def build_queue(source_bytes: int) -> JobQueue:
-    return JobQueue.LOW if source_bytes <= SMALL_SOURCE_BYTES else JobQueue.CPU4_MEM16
+    return JobQueue.INTERACTIVE if source_bytes <= SMALL_SOURCE_BYTES else JobQueue.ONDEMAND
 
 
 def download_limit(queue: JobQueue) -> int:
     """The most bytes a build on the queue downloads: the size entitycore gives may not be the
     file's.
     """
-    return SMALL_SOURCE_BYTES if queue == JobQueue.LOW else MAX_SOURCE_BYTES
+    return SMALL_SOURCE_BYTES if queue == JobQueue.INTERACTIVE else MAX_SOURCE_BYTES
 
 
 def data_limit(queue: JobQueue) -> int:
     """The most bytes the file of a build on the queue may be read into: a compressed file
     expands, and one of a few KB can declare any size.
     """
-    return SMALL_SOURCE_DATA_BYTES if queue == JobQueue.LOW else MAX_SOURCE_DATA_BYTES
+    return SMALL_SOURCE_DATA_BYTES if queue == JobQueue.INTERACTIVE else MAX_SOURCE_DATA_BYTES
 
 
 def _refused_key(epoch: str, asset_id: UUID, user: str) -> str:

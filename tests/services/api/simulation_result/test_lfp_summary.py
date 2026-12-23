@@ -87,7 +87,7 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
 
         self.assertEqual(status.state, LfpSummaryState.READY)
         self.assertEqual((status.size, status.sha256), (12, "abc"))
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_refused_by_its_marker(self):
         report = report_of(100)
@@ -109,8 +109,8 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
 
                 self.assertEqual(status.state, LfpSummaryState.REFUSED)
                 self.assertEqual(status.reason, reason)
-                self.assertEqual(self.queued_ids(JobQueue.LOW), [])
-                self.assertEqual(self.queued_ids(JobQueue.CPU4_MEM16), [])
+                self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
+                self.assertEqual(self.queued_ids(JobQueue.ONDEMAND), [])
 
     def test_a_report_labelled_as_voltages_is_summarised(self):
         report = report_of(100, AssetLabel.voltage_report)
@@ -119,10 +119,10 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
 
     def test_the_queue_is_chosen_by_the_report_size(self):
         for size, queue in [
-            (1, JobQueue.LOW),
-            (SMALL_REPORT_BYTES, JobQueue.LOW),
-            (SMALL_REPORT_BYTES + 1, JobQueue.CPU4_MEM16),
-            (MAX_REPORT_BYTES, JobQueue.CPU4_MEM16),
+            (1, JobQueue.INTERACTIVE),
+            (SMALL_REPORT_BYTES, JobQueue.INTERACTIVE),
+            (SMALL_REPORT_BYTES + 1, JobQueue.ONDEMAND),
+            (MAX_REPORT_BYTES, JobQueue.ONDEMAND),
         ]:
             with self.subTest(size=size):
                 report = report_of(size)
@@ -137,10 +137,10 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
 
         self.status_of(report)
 
-        job = self.job_of(report, JobQueue.LOW)
+        job = self.job_of(report, JobQueue.INTERACTIVE)
         self.assertEqual(job.kwargs["asset_id"], report.id)
         self.assertEqual(job.kwargs["epoch"], self.epoch())
-        self.assertEqual(job.kwargs["queue"], "low")
+        self.assertEqual(job.kwargs["queue"], "interactive-1cpu-2gb")
         self.assertNotIn(URL, job.description)
         self.assertEqual(job.kwargs["url"], URL)
         self.assertEqual(job.kwargs["size"], 100)
@@ -163,7 +163,7 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
 
         self.assertEqual(status.state, LfpSummaryState.BUILDING)
         self.assertEqual(status.queue_position, 0)
-        self.assertEqual(len(self.queued_ids(JobQueue.LOW)), 1)
+        self.assertEqual(len(self.queued_ids(JobQueue.INTERACTIVE)), 1)
         self.assertEqual(self.download_url.call_count, 1)
 
     def test_a_voltage_report_that_is_no_lfp_is_refused(self):
@@ -173,37 +173,37 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
 
         self.assertEqual(status.state, LfpSummaryState.REFUSED)
         self.assertEqual(status.reason, NoSummaryReason.NOT_LFP_REPORT)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_a_job_moved_to_the_larger_queue_is_building(self):
         report = report_of(100)
         self.status_of(report)
-        self.job_of(report, JobQueue.LOW).set_status(JobStatus.FINISHED)
+        self.job_of(report, JobQueue.INTERACTIVE).set_status(JobStatus.FINISHED)
         enqueue_build(
-            JobQueue.CPU4_MEM16, epoch=self.epoch(), asset_id=report.id, url=URL, size=100, nodes={}
+            JobQueue.ONDEMAND, epoch=self.epoch(), asset_id=report.id, url=URL, size=100, nodes={}
         )
 
         self.assertEqual(self.status_of(report).state, LfpSummaryState.BUILDING)
-        self.assertEqual(self.job_of(report, JobQueue.LOW).get_status(), JobStatus.FINISHED)
+        self.assertEqual(self.job_of(report, JobQueue.INTERACTIVE).get_status(), JobStatus.FINISHED)
 
     def test_a_finished_job_without_a_summary_is_queued_again_with_a_new_url(self):
         report = report_of(100)
         self.status_of(report)
-        job = self.job_of(report, JobQueue.LOW)
-        get_queue(JobQueue.LOW).remove(job)
+        job = self.job_of(report, JobQueue.INTERACTIVE)
+        get_queue(JobQueue.INTERACTIVE).remove(job)
         job.set_status(JobStatus.FINISHED)
 
         status = self.status_of(report)
 
         self.assertEqual(status.state, LfpSummaryState.BUILDING)
-        self.assertEqual(self.job_of(report, JobQueue.LOW).get_status(), JobStatus.QUEUED)
+        self.assertEqual(self.job_of(report, JobQueue.INTERACTIVE).get_status(), JobStatus.QUEUED)
         self.assertEqual(self.download_url.call_count, 2)
 
     def test_a_finished_build_is_seen_once_its_directories_are_refreshed(self):
         report = report_of(100)
         self.status_of(report)
-        job = self.job_of(report, JobQueue.LOW)
-        get_queue(JobQueue.LOW).remove(job)
+        job = self.job_of(report, JobQueue.INTERACTIVE)
+        get_queue(JobQueue.INTERACTIVE).remove(job)
         job.set_status(JobStatus.FINISHED)
 
         def files_appear(directory):
@@ -215,14 +215,14 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
             status = self.status_of(report)
 
         self.assertEqual(status.state, LfpSummaryState.READY)
-        self.assertEqual(self.job_of(report, JobQueue.LOW).get_status(), JobStatus.FINISHED)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.job_of(report, JobQueue.INTERACTIVE).get_status(), JobStatus.FINISHED)
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
         self.assertEqual(self.download_url.call_count, 1)
 
     def test_failed_after_its_retry(self):
         report = report_of(100)
         self.status_of(report)
-        self.job_of(report, JobQueue.LOW).set_status(JobStatus.FAILED)
+        self.job_of(report, JobQueue.INTERACTIVE).set_status(JobStatus.FAILED)
 
         status = self.status_of(report)
 
@@ -235,7 +235,7 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
         self.status_of(report)
 
         self.nodes_urls.assert_not_called()
-        self.assertEqual(self.job_of(report, JobQueue.LOW).kwargs["nodes"], {})
+        self.assertEqual(self.job_of(report, JobQueue.INTERACTIVE).kwargs["nodes"], {})
 
     def test_the_job_says_why_there_are_no_groups(self):
         self.nodes_urls.return_value = service.NodesFiles(
@@ -245,7 +245,7 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
 
         self.status_of(report)
 
-        job = self.job_of(report, JobQueue.LOW)
+        job = self.job_of(report, JobQueue.INTERACTIVE)
         self.assertEqual(job.kwargs["groups_unavailable"], "circuit_not_readable")
 
     def ready_without_groups(self, report, why: GroupsUnavailable | None):
@@ -254,8 +254,8 @@ class TestLfpSummaryStatus(LfpSummaryTestCase):
         (directory / READY_MARKER_FILE_NAME).touch()
 
     def regroup_job_of(self, report):
-        return get_queue(JobQueue.LOW).fetch_job(
-            build_job_id(self.epoch(), report.id, JobQueue.LOW, regroup=True)
+        return get_queue(JobQueue.INTERACTIVE).fetch_job(
+            build_job_id(self.epoch(), report.id, JobQueue.INTERACTIVE, regroup=True)
         )
 
     def test_a_summary_without_groups_for_the_report_itself_is_left(self):

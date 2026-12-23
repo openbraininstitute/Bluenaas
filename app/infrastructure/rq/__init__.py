@@ -12,11 +12,16 @@ from app.utils.streaming import compose_key
 
 
 class JobQueue(StrEnum):
-    # TODO Refactor names to be more descriptive
-    HIGH = "high"  # single cpu hi-priority / realtime tasks
-    MEDIUM = "medium"  # single cpu low-priority tasks
-    LOW = "low"  # multi cpu tasks, e.g. morphology packs
-    CPU4_MEM16 = "4cpu-16gb"  # heavy jobs, a task of 4 CPUs and 16 GB each
+    """When a queue's jobs start, and the CPUs and memory each of them is guaranteed."""
+
+    INTERACTIVE = "interactive-1cpu-2gb"  # started at once, by the workers that are always on
+    ONDEMAND = "ondemand-4cpu-16gb"  # heavy jobs, started by a worker launched for them
+
+    @classmethod
+    def _missing_(cls, value: object) -> "JobQueue | None":
+        # TODO Remove one release after the rename. A build queued before it has the old name of
+        # its queue among its arguments.
+        return {"low": cls.INTERACTIVE, "4cpu-16gb": cls.ONDEMAND}.get(str(value))
 
 
 # The registries of started jobs are cleaned up at most this often

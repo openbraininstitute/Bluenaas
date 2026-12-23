@@ -503,7 +503,7 @@ class TestReclaimRetiredRoots(CacheTestCase):
 class TestEnqueueReclaim(unittest.TestCase):
     def setUp(self):
         self.queue = MagicMock()
-        patcher = patch.dict(_queues, {JobQueue.MEDIUM: self.queue})
+        patcher = patch.dict(_queues, {JobQueue.INTERACTIVE: self.queue})
         patcher.start()
         self.addCleanup(patcher.stop)
         token = cid_var.set("request-cid")

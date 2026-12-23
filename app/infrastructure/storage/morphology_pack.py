@@ -34,12 +34,13 @@ PACK_FILE_NAME = "pack.mpack"
 PACK_INFO_FILE_NAME = "pack.json"
 NO_PACK_FILE_NAME = ".no-pack"
 
-# Circuits up to this many neurons are built on `low`, in one worker's share of a shared task
+# Circuits up to this many neurons are built on `INTERACTIVE`, in one worker's share of a shared
+# task
 SMALL_BUILD_MAX_NEURONS = 2_000
 # No pack is built for more neurons: the male CNS, 164,606, fits at its coarser levels
 MAX_NEURONS = 170_000
 
-BUILD_QUEUES = (JobQueue.LOW, JobQueue.CPU4_MEM16)
+BUILD_QUEUES = (JobQueue.INTERACTIVE, JobQueue.ONDEMAND)
 
 # A build that failed after its retry is not tried again for this long
 FAILED_BUILD_TTL = 24 * 60 * 60
