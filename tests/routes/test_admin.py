@@ -70,7 +70,7 @@ class TestAdminRoutes(unittest.TestCase):
                 mock_queue.enqueue.return_value.id = "job-1"
 
                 with (
-                    patch.dict(_queues, {JobQueue.MEDIUM: mock_queue}),
+                    patch.dict(_queues, {JobQueue.INTERACTIVE: mock_queue}),
                     patch.object(service, "rotate_epoch", return_value="previous") as rotate,
                 ):
                     response = self.client.delete(
@@ -121,7 +121,7 @@ class TestStartCacheCleanup(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(cid_var.reset, token)
 
         with (
-            patch.dict(_queues, {JobQueue.MEDIUM: mock_queue}),
+            patch.dict(_queues, {JobQueue.INTERACTIVE: mock_queue}),
             patch.object(service, "rotate_epoch", return_value=None),
         ):
             await service.start_cache_cleanup(CacheKind.MESH)

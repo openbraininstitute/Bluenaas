@@ -35,7 +35,7 @@ from app.infrastructure.storage.lfp_summary import (
     READ_BYTES_PER_SECOND,
     SUMMARY_FILE_NAME,
     SummaryInfo,
-    build_job_id,
+    build_version,
     enqueue_build,
     read_summary_info,
     summary_dir,
@@ -105,14 +105,14 @@ def _build(
                 labels_of=_labels_from(nodes),
                 label=str(asset_id),
                 memory=memory_limit() // settings.NUM_WORKERS,
-                move_for_groups=queue == JobQueue.LOW,
+                move_for_groups=queue == JobQueue.INTERACTIVE,
             )
         except NotSummarisableError as ex:
             logger.info(f"The LFP report {asset_id} is not summarised: {ex}")
             write_no_summary(directory, ex.reason, str(ex))
             return False
         except OverMemoryError as ex:
-            if queue == JobQueue.LOW:
+            if queue == JobQueue.INTERACTIVE:
                 logger.info(f"The LFP summary of {asset_id} is too large for {queue.value}: {ex}")
                 return True
             write_no_summary(directory, NoSummaryReason.TOO_LARGE, str(ex))
@@ -176,13 +176,14 @@ def build_lfp_summary(
     """Build the report's summary into the cache, unless it is there or another build holds it. To
     `regroup`, build it again where it is there without its groups, which `nodes` now give.
 
-    A build on `low` that would go over its worker's share of the memory is moved to `4cpu-16gb`.
+    A build on `INTERACTIVE` that would go over its worker's share of the memory is moved to
+    `ONDEMAND`.
     """
     if current_epoch(CacheKind.LFP_SUMMARY) != epoch:
         # The next request for the summary queues it in the new epoch
         logger.info("The LFP summary cache was cleared since the build was queued")
         return
-    if job_id != build_job_id(epoch, asset_id, queue, regroup=regroup):
+    if build_version(job_id, epoch) != FORMAT_VERSION:
         # Queued for another format, before a deploy: its leftovers would be looked for there, and
         # the next request queues it for this one
         logger.info(f"The LFP summary build {job_id} is for another format than {FORMAT_VERSION}")
@@ -228,7 +229,7 @@ def build_lfp_summary(
     if too_large:
         # Queued once the lock is free, so the larger build doesn't find it held
         enqueue_build(
-            JobQueue.CPU4_MEM16,
+            JobQueue.ONDEMAND,
             epoch=epoch,
             asset_id=asset_id,
             url=url,

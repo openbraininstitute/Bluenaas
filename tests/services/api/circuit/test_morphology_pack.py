@@ -51,14 +51,14 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
     def test_ready(self):
         circuit = circuit_of(100)
         directory = self.pack_dir_of(circuit.id)
-        write_pack_info(directory, PackInfo(size=12, sha256="abc", queue="low"))
+        write_pack_info(directory, PackInfo(size=12, sha256="abc", queue=JobQueue.INTERACTIVE))
         (directory / READY_MARKER_FILE_NAME).touch()
 
         status = self.status_of(circuit)
 
         self.assertEqual(status.state, MorphologyPackState.READY)
         self.assertEqual((status.size, status.sha256), (12, "abc"))
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_refused_by_its_marker(self):
         circuit = circuit_of(100)
@@ -79,15 +79,15 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
 
                 self.assertEqual(status.state, MorphologyPackState.REFUSED)
                 self.assertEqual(status.reason, reason)
-                self.assertEqual(self.queued_ids(JobQueue.LOW), [])
-                self.assertEqual(self.queued_ids(JobQueue.CPU4_MEM16), [])
+                self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
+                self.assertEqual(self.queued_ids(JobQueue.ONDEMAND), [])
 
     def test_the_queue_is_chosen_by_the_neuron_count(self):
         for neurons, queue in [
-            (2, JobQueue.LOW),
-            (2_000, JobQueue.LOW),
-            (2_001, JobQueue.CPU4_MEM16),
-            (170_000, JobQueue.CPU4_MEM16),
+            (2, JobQueue.INTERACTIVE),
+            (2_000, JobQueue.INTERACTIVE),
+            (2_001, JobQueue.ONDEMAND),
+            (170_000, JobQueue.ONDEMAND),
         ]:
             with self.subTest(neurons=neurons):
                 circuit = circuit_of(neurons, CircuitScale.small)
@@ -102,10 +102,10 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
 
         self.status_of(circuit)
 
-        job = self.job_of(circuit, JobQueue.LOW)
+        job = self.job_of(circuit, JobQueue.INTERACTIVE)
         self.assertEqual(job.kwargs["circuit_id"], circuit.id)
         self.assertEqual(job.kwargs["epoch"], self.epoch())
-        self.assertEqual(job.kwargs["queue"], "low")
+        self.assertEqual(job.kwargs["queue"], "interactive-1cpu-2gb")
         self.assertNotIn(job.kwargs["access_token"], job.description)
         self.assertEqual(job.retries_left, 1)
         self.assertEqual(job.failure_ttl, FAILED_BUILD_TTL)
@@ -117,24 +117,24 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
     def test_no_second_job_while_one_is_queued_or_started(self):
         circuit = circuit_of(100)
         self.status_of(circuit)
-        job = self.job_of(circuit, JobQueue.LOW)
+        job = self.job_of(circuit, JobQueue.INTERACTIVE)
 
         status = self.status_of(circuit)
         self.assertEqual(status.state, MorphologyPackState.BUILDING)
         self.assertEqual(status.queue_position, 0)
 
-        get_queue(JobQueue.LOW).remove(job)
+        get_queue(JobQueue.INTERACTIVE).remove(job)
         job.set_status(JobStatus.STARTED)
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.BUILDING)
 
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_a_job_moved_to_the_larger_queue_is_building(self):
         circuit = circuit_of(100)
         self.status_of(circuit)
-        self.job_of(circuit, JobQueue.LOW).set_status(JobStatus.FINISHED)
+        self.job_of(circuit, JobQueue.INTERACTIVE).set_status(JobStatus.FINISHED)
         enqueue_build(
-            JobQueue.CPU4_MEM16,
+            JobQueue.ONDEMAND,
             epoch=self.epoch(),
             circuit_id=circuit.id,
             access_token="token",
@@ -142,41 +142,45 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
         )
 
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.BUILDING)
-        self.assertEqual(self.job_of(circuit, JobQueue.LOW).get_status(), JobStatus.FINISHED)
+        self.assertEqual(
+            self.job_of(circuit, JobQueue.INTERACTIVE).get_status(), JobStatus.FINISHED
+        )
 
     def test_a_finished_job_without_a_pack_is_queued_again(self):
         circuit = circuit_of(100)
         self.status_of(circuit)
-        job = self.job_of(circuit, JobQueue.LOW)
-        get_queue(JobQueue.LOW).remove(job)
+        job = self.job_of(circuit, JobQueue.INTERACTIVE)
+        get_queue(JobQueue.INTERACTIVE).remove(job)
         job.set_status(JobStatus.FINISHED)
 
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.BUILDING)
-        self.assertEqual(self.job_of(circuit, JobQueue.LOW).get_status(), JobStatus.QUEUED)
+        self.assertEqual(self.job_of(circuit, JobQueue.INTERACTIVE).get_status(), JobStatus.QUEUED)
 
     def test_a_finished_build_is_seen_once_its_directories_are_refreshed(self):
         circuit = circuit_of(100)
         self.status_of(circuit)
-        job = self.job_of(circuit, JobQueue.LOW)
-        get_queue(JobQueue.LOW).remove(job)
+        job = self.job_of(circuit, JobQueue.INTERACTIVE)
+        get_queue(JobQueue.INTERACTIVE).remove(job)
         job.set_status(JobStatus.FINISHED)
 
         def files_appear(directory):
             directory.mkdir(parents=True, exist_ok=True)
-            write_pack_info(directory, PackInfo(size=12, sha256="abc", queue="low"))
+            write_pack_info(directory, PackInfo(size=12, sha256="abc", queue=JobQueue.INTERACTIVE))
             (directory / READY_MARKER_FILE_NAME).touch()
 
         with patch.object(service, "refresh_dirs", side_effect=files_appear):
             status = self.status_of(circuit)
 
         self.assertEqual(status.state, MorphologyPackState.READY)
-        self.assertEqual(self.job_of(circuit, JobQueue.LOW).get_status(), JobStatus.FINISHED)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(
+            self.job_of(circuit, JobQueue.INTERACTIVE).get_status(), JobStatus.FINISHED
+        )
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_a_dead_build_is_retried_once_then_failed_for_a_day(self):
         circuit = circuit_of(100)
         self.status_of(circuit)
-        job = self.job_of(circuit, JobQueue.LOW)
+        job = self.job_of(circuit, JobQueue.INTERACTIVE)
         directory = self.pack_dir_of(circuit.id)
 
         # Its worker died: the started registry still lists it, its heartbeat over
@@ -188,7 +192,7 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
 
         self.assertEqual(status.state, MorphologyPackState.BUILDING)
         self.assertEqual(list(directory.iterdir()), [])
-        job = self.job_of(circuit, JobQueue.LOW)
+        job = self.job_of(circuit, JobQueue.INTERACTIVE)
         self.assertEqual(job.get_status(), JobStatus.QUEUED)
         self.assertEqual(job.retries_left, 0)
 
@@ -196,10 +200,10 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
         self.abandon(job)
 
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.FAILED)
-        job = self.job_of(circuit, JobQueue.LOW)
+        job = self.job_of(circuit, JobQueue.INTERACTIVE)
         self.assertEqual(job.get_status(), JobStatus.FAILED)
         self.assertAlmostEqual(self.redis.ttl(job.key), FAILED_BUILD_TTL, delta=5)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.FAILED)
 
@@ -207,12 +211,12 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
         self.redis.delete(job.key)
 
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.BUILDING)
-        self.assertEqual(self.job_of(circuit, JobQueue.LOW).retries_left, 1)
+        self.assertEqual(self.job_of(circuit, JobQueue.INTERACTIVE).retries_left, 1)
 
     def test_the_registry_is_cleaned_up_once_in_a_while(self):
         circuit = circuit_of(100)
         self.status_of(circuit)
-        job = self.job_of(circuit, JobQueue.LOW)
+        job = self.job_of(circuit, JobQueue.INTERACTIVE)
         self.abandon(job)
 
         with patch.object(
@@ -225,11 +229,11 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
                     future.result()
 
         callback.assert_called_once()
-        self.assertEqual(self.job_of(circuit, JobQueue.LOW).retries_left, 0)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [job.id])
+        self.assertEqual(self.job_of(circuit, JobQueue.INTERACTIVE).retries_left, 0)
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [job.id])
 
     def test_a_failing_callback_of_another_job_on_the_queue_does_not_fail_the_request(self):
-        simulation = get_queue(JobQueue.LOW).enqueue(
+        simulation = get_queue(JobQueue.INTERACTIVE).enqueue(
             "builtins.len", "x", on_failure=Callback(failing_callback)
         )
         self.abandon(simulation)
@@ -240,16 +244,16 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
 
     def test_no_job_while_another_request_is_queueing_it(self):
         circuit = circuit_of(100)
-        job_id = build_job_id(self.epoch(), circuit.id, JobQueue.LOW)
+        job_id = build_job_id(self.epoch(), circuit.id, JobQueue.INTERACTIVE)
         self.redis.set(f"morphology-pack:enqueue:{job_id}", 1)
 
         self.assertEqual(self.status_of(circuit).state, MorphologyPackState.BUILDING)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
         self.redis.delete(f"morphology-pack:enqueue:{job_id}")
         self.status_of(circuit)
 
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [job_id])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [job_id])
         self.assertIsNone(self.redis.get(f"morphology-pack:enqueue:{job_id}"))
 
     def test_the_epoch_is_read_on_each_request_and_no_directory_is_created(self):
@@ -262,10 +266,10 @@ class TestMorphologyPackStatus(MorphologyPackTestCase):
 
         self.assertNotEqual(self.epoch(), first)
         self.assertEqual(
-            set(self.queued_ids(JobQueue.LOW)),
+            set(self.queued_ids(JobQueue.INTERACTIVE)),
             {
-                build_job_id(first, circuit.id, JobQueue.LOW),
-                build_job_id(self.epoch(), circuit.id, JobQueue.LOW),
+                build_job_id(first, circuit.id, JobQueue.INTERACTIVE),
+                build_job_id(self.epoch(), circuit.id, JobQueue.INTERACTIVE),
             },
         )
         self.assertEqual(list(self.storage.iterdir()), [])
@@ -293,7 +297,9 @@ class TestPackFile(MorphologyPackTestCase):
         directory.mkdir(parents=True, exist_ok=True)
         sha256 = hashlib.sha256(self.CONTENT).hexdigest()
         (directory / PACK_FILE_NAME).write_bytes(self.CONTENT)
-        write_pack_info(directory, PackInfo(size=len(self.CONTENT), sha256=sha256, queue="low"))
+        write_pack_info(
+            directory, PackInfo(size=len(self.CONTENT), sha256=sha256, queue=JobQueue.INTERACTIVE)
+        )
         if ready:
             (directory / READY_MARKER_FILE_NAME).touch()
         return sha256

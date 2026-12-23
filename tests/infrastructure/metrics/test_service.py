@@ -4,6 +4,7 @@ from unittest.mock import patch, MagicMock, AsyncMock
 from datetime import datetime
 
 from app.infrastructure.metrics.service import MetricsService
+from app.infrastructure.rq import JobQueue
 
 
 class TestMetricsService(unittest.TestCase):
@@ -245,37 +246,22 @@ class TestMetricsService(unittest.TestCase):
         asyncio.run(run_test())
 
     @patch("app.infrastructure.metrics.service.get_queue")
-    @patch("app.infrastructure.metrics.service.JobQueue")
-    def test_collect_and_report_metrics(self, mock_job_queue, mock_get_queue):
+    def test_collect_and_report_metrics(self, mock_get_queue):
         """Test collecting and reporting metrics"""
 
         async def run_test():
-            # Mock JobQueue enum
-            from enum import Enum
+            interactive = MagicMock()
+            interactive.__len__ = MagicMock(return_value=5)
+            interactive.started_job_registry.count = 2
 
-            class MockJobQueue(Enum):
-                HIGH = "high"
-                MEDIUM = "medium"
+            ondemand = MagicMock()
+            ondemand.__len__ = MagicMock(return_value=1)
+            ondemand.started_job_registry.count = 0
 
-            mock_job_queue.__iter__ = lambda x: iter([MockJobQueue.HIGH, MockJobQueue.MEDIUM])
-
-            # Mock queue objects
-            mock_high_queue = MagicMock()
-            mock_high_queue.__len__ = MagicMock(return_value=5)
-            mock_high_queue.started_job_registry.count = 2
-
-            mock_medium_queue = MagicMock()
-            mock_medium_queue.__len__ = MagicMock(return_value=1)
-            mock_medium_queue.started_job_registry.count = 0
-
-            def mock_get_queue_side_effect(queue_name):
-                if queue_name == MockJobQueue.HIGH:
-                    return mock_high_queue
-                elif queue_name == MockJobQueue.MEDIUM:
-                    return mock_medium_queue
-                return MagicMock()
-
-            mock_get_queue.side_effect = mock_get_queue_side_effect
+            mock_get_queue.side_effect = {
+                JobQueue.INTERACTIVE: interactive,
+                JobQueue.ONDEMAND: ondemand,
+            }.__getitem__
 
             # Mock reporter
             mock_reporter = AsyncMock()
@@ -290,26 +276,16 @@ class TestMetricsService(unittest.TestCase):
             call_args = mock_reporter.report_batch.call_args[0][0]
             self.assertEqual(len(call_args), 4)  # 2 metrics per queue * 2 queues
 
-            # Check that we have queue_length and active_tasks for each queue
-            metric_names = [metric["name"] for metric in call_args]
-            self.assertEqual(metric_names.count("QueueLength"), 2)
-            self.assertEqual(metric_names.count("ActiveTasks"), 2)
-
-            # Check dimensions
-            high_queue_metrics = [m for m in call_args if m["dimensions"]["QueueName"] == "high"]
-            medium_queue_metrics = [
-                m for m in call_args if m["dimensions"]["QueueName"] == "medium"
-            ]
-
-            self.assertEqual(len(high_queue_metrics), 2)
-            self.assertEqual(len(medium_queue_metrics), 2)
-
-            # Check values
-            high_queue_length = next(m for m in high_queue_metrics if m["name"] == "QueueLength")
-            self.assertEqual(high_queue_length["value"], 5.0)
-
-            high_active_tasks = next(m for m in high_queue_metrics if m["name"] == "ActiveTasks")
-            self.assertEqual(high_active_tasks["value"], 2.0)
+            values = {(m["dimensions"]["QueueName"], m["name"]): m["value"] for m in call_args}
+            self.assertEqual(
+                values,
+                {
+                    ("interactive-1cpu-2gb", "QueueLength"): 5.0,
+                    ("interactive-1cpu-2gb", "ActiveTasks"): 2.0,
+                    ("ondemand-4cpu-16gb", "QueueLength"): 1.0,
+                    ("ondemand-4cpu-16gb", "ActiveTasks"): 0.0,
+                },
+            )
 
         asyncio.run(run_test())
 

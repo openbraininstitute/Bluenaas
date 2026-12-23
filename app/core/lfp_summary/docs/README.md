@@ -98,15 +98,15 @@ The queues, by the report's size:
 
 | Report | What happens |
 | --- | --- |
-| up to 1 GiB | A build on `low`, in one worker's share of its task's memory. Over that share, it is moved to `4cpu-16gb` |
-| over 1 GiB | A build on `4cpu-16gb` |
+| up to 1 GiB | A build on `interactive-1cpu-2gb`, in one worker's share of its task's memory. Over that share, it is moved to `ondemand-4cpu-16gb` |
+| over 1 GiB | A build on `ondemand-4cpu-16gb` |
 | over 1,000 GiB | Refused as `too_large`, nothing queued |
 
 Memory:
 
 - The build holds the total in float64 and peaks at about 3.5 times that, plus 1 GiB, plus 4 bytes a step and contact for each group.
 - A total over 2 GiB (steps × contacts × 8 bytes) is refused as `too_large`.
-- On `4cpu-16gb`, the axes of groups that don't fit are left out, the one with the most groups first, and the index lists them in `axes_left_out`. A summary that doesn't fit without groups gets `.no-summary` as `too_large`.
+- On `ondemand-4cpu-16gb`, the axes of groups that don't fit are left out, the one with the most groups first, and the index lists them in `axes_left_out`. A summary that doesn't fit without groups gets `.no-summary` as `too_large`.
 
 A build that fails is retried once, then reported `failed` for an hour. A build whose report URL would expire before it is read is dropped, and the next `POST` queues it with a new one.
 

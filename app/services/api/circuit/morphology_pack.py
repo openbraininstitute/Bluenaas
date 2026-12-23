@@ -97,7 +97,9 @@ def _get_or_build_pack(
         return MorphologyPackStatus(state=MorphologyPackState.FAILED)
 
     enqueue_build(
-        JobQueue.LOW if circuit.number_neurons <= SMALL_BUILD_MAX_NEURONS else JobQueue.CPU4_MEM16,
+        JobQueue.INTERACTIVE
+        if circuit.number_neurons <= SMALL_BUILD_MAX_NEURONS
+        else JobQueue.ONDEMAND,
         epoch=epoch,
         circuit_id=circuit.id,
         access_token=access_token,

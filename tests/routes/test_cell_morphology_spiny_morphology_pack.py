@@ -81,8 +81,8 @@ class TestSpinyMorphologyPackRoutes(SpinyMorphologyPackTestCase):
         self.assertEqual(response.status_code, HTTPStatus.OK)
         self.assertEqual(response.json()["state"], "building")
         self.assertEqual(
-            self.queued_ids(JobQueue.LOW),
-            [build_job_id(self.epoch(), self.asset.id, JobQueue.LOW)],
+            self.queued_ids(JobQueue.INTERACTIVE),
+            [build_job_id(self.epoch(), self.asset.id, JobQueue.INTERACTIVE)],
         )
 
     def test_post_of_a_ready_pack(self):
@@ -109,14 +109,14 @@ class TestSpinyMorphologyPackRoutes(SpinyMorphologyPackTestCase):
 
         self.assertEqual(response.json()["state"], "refused")
         self.assertEqual(response.json()["reason"], "no_spines")
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_post_of_another_version(self):
         response = self.post(SPINY_MORPHOLOGY_PACK_VERSION + 1)
 
         self.assertEqual(response.status_code, HTTPStatus.CONFLICT)
         self.assertIn(f"version {SPINY_MORPHOLOGY_PACK_VERSION}", response.json()["message"])
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_post_without_a_version(self):
         response = self.client.post(self.url(), headers=self.headers)
@@ -127,7 +127,7 @@ class TestSpinyMorphologyPackRoutes(SpinyMorphologyPackTestCase):
         response = self.get("0" * 64)
 
         self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_get_of_another_sha256(self):
         self.build()
@@ -181,4 +181,4 @@ class TestSpinyMorphologyPackRoutes(SpinyMorphologyPackTestCase):
         response = self.post()
 
         self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])

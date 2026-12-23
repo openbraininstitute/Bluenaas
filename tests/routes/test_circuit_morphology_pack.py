@@ -57,7 +57,9 @@ class TestMorphologyPackRoutes(MorphologyPackTestCase):
         directory = self.pack_dir_of(self.circuit.id)
         sha256 = hashlib.sha256(CONTENT).hexdigest()
         (directory / PACK_FILE_NAME).write_bytes(CONTENT)
-        write_pack_info(directory, PackInfo(size=len(CONTENT), sha256=sha256, queue="low"))
+        write_pack_info(
+            directory, PackInfo(size=len(CONTENT), sha256=sha256, queue=JobQueue.INTERACTIVE)
+        )
         (directory / READY_MARKER_FILE_NAME).touch()
         return sha256
 
@@ -67,8 +69,8 @@ class TestMorphologyPackRoutes(MorphologyPackTestCase):
         self.assertEqual(response.status_code, HTTPStatus.OK)
         self.assertEqual(response.json()["state"], "building")
         self.assertEqual(
-            self.queued_ids(JobQueue.LOW),
-            [build_job_id(self.epoch(), self.circuit.id, JobQueue.LOW)],
+            self.queued_ids(JobQueue.INTERACTIVE),
+            [build_job_id(self.epoch(), self.circuit.id, JobQueue.INTERACTIVE)],
         )
 
     def test_post_of_a_ready_pack(self):
@@ -91,7 +93,7 @@ class TestMorphologyPackRoutes(MorphologyPackTestCase):
         response = self.client.get(self.url(), headers=self.headers)
 
         self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_get_checks_access_before_it_serves(self):
         self.build()
@@ -132,4 +134,4 @@ class TestMorphologyPackRoutes(MorphologyPackTestCase):
         response = self.client.post(f"/circuit/{uuid4()}/morphology-pack", headers=self.headers)
 
         self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])

@@ -23,4 +23,6 @@
 | 0019 | [Built on demand in Bluenaas and kept in its cache; no stored asset](0019-built-on-demand-in-bluenaas.md) | Accepted; a build over the cap changed by 0020 | 2026-10-28 |
 | 0020 | [Over the cap, a circuit is built again at the coarser two levels](0020-coarser-levels-over-the-cap.md) | Accepted | 2026-11-04 |
 
+The queues `low` and `4cpu-16gb` of 0017, 0019 and 0020 are `interactive-1cpu-2gb` and `ondemand-4cpu-16gb` since 2026-12-23.
+
 Each file gives a status and the day the decision was made, then its context, the decision, the alternatives weighed in a table of what each gave against the one chosen and on which pack it was measured, and the consequences. A status is Accepted, Superseded by another decision, or Deferred, and a decision can be Accepted with a part Deferred or superseded; the date is the decision's own, with "the user's word" where the user made it.

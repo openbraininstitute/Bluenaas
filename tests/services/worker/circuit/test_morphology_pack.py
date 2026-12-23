@@ -61,7 +61,7 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
         (directory / CIRCUIT_CONFIG_NAME).write_text("{}")
         return directory / CIRCUIT_CONFIG_NAME
 
-    def run_build(self, queue: JobQueue = JobQueue.LOW, epoch: str | None = None):
+    def run_build(self, queue: JobQueue = JobQueue.INTERACTIVE, epoch: str | None = None):
         epoch = epoch or self.epoch()
         service.build_circuit_morphology_pack(
             self.circuit.id,
@@ -89,7 +89,11 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
         self.assertTrue((directory / READY_MARKER_FILE_NAME).exists())
         self.assertEqual(
             json.loads((directory / PACK_INFO_FILE_NAME).read_text()),
-            {"size": len(PACK), "sha256": hashlib.sha256(PACK).hexdigest(), "queue": "low"},
+            {
+                "size": len(PACK),
+                "sha256": hashlib.sha256(PACK).hexdigest(),
+                "queue": "interactive-1cpu-2gb",
+            },
         )
         self.assertEqual(list(directory.glob("*.tmp")), [])
         FileLock(directory / DIR_LOCK_FILE_NAME).acquire(timeout=0)
@@ -146,7 +150,7 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
     def test_no_morphologies(self):
         self.build_pack.side_effect = NoPackError("None of the morphologies could be read")
 
-        self.run_build(JobQueue.CPU4_MEM16)
+        self.run_build(JobQueue.ONDEMAND)
 
         marker = json.loads((self.directory() / NO_PACK_FILE_NAME).read_text())
         self.assertEqual(marker["reason"], "no_morphologies")
@@ -155,7 +159,7 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
     def test_too_large_at_every_level_is_built_at_the_coarser_levels(self):
         self.build_pack.side_effect = [PackTooLargeError("over the cap"), PACK]
 
-        self.run_build(JobQueue.CPU4_MEM16)
+        self.run_build(JobQueue.ONDEMAND)
 
         first, coarser = self.build_pack.call_args_list
         self.assertEqual(len(first.args), 3)
@@ -168,7 +172,7 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
     def test_the_coarser_levels_are_built_from_the_same_stage(self):
         self.build_pack.side_effect = [PackTooLargeError("over the cap"), PACK]
 
-        self.run_build(JobQueue.CPU4_MEM16)
+        self.run_build(JobQueue.ONDEMAND)
 
         (staged,) = self.staged_into
         self.assertEqual(self.stage.call_count, 1)
@@ -178,7 +182,7 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
     def test_too_large_at_the_coarser_levels_too(self):
         self.build_pack.side_effect = PackTooLargeError("over the cap")
 
-        self.run_build(JobQueue.CPU4_MEM16)
+        self.run_build(JobQueue.ONDEMAND)
 
         self.assertEqual(self.build_pack.call_count, 2)
         marker = json.loads((self.directory() / NO_PACK_FILE_NAME).read_text())
@@ -193,12 +197,12 @@ class TestBuildMorphologyPack(MorphologyPackTestCase):
             return enqueue_build(*args, **kwargs)
 
         with patch.object(service, "enqueue_build", side_effect=check_the_lock_is_free):
-            self.run_build(JobQueue.LOW)
+            self.run_build(JobQueue.INTERACTIVE)
 
         self.build_pack.assert_called_once()
         self.assertEqual(
-            self.queued_ids(JobQueue.CPU4_MEM16),
-            [build_job_id(self.epoch(), self.circuit.id, JobQueue.CPU4_MEM16)],
+            self.queued_ids(JobQueue.ONDEMAND),
+            [build_job_id(self.epoch(), self.circuit.id, JobQueue.ONDEMAND)],
         )
         self.assertFalse((self.directory() / NO_PACK_FILE_NAME).exists())
 
@@ -255,7 +259,7 @@ class TestFailedBuildInTheWorker(MorphologyPackTestCase):
         circuit = circuit_of(100)
         epoch = self.epoch()
         job = enqueue_build(
-            JobQueue.LOW,
+            JobQueue.INTERACTIVE,
             epoch=epoch,
             circuit_id=circuit.id,
             access_token="token",
@@ -273,10 +277,10 @@ class TestFailedBuildInTheWorker(MorphologyPackTestCase):
             patch.object(service, "_build", side_effect=fail) as build,
         ):
             # A burst worker runs the retry too
-            SimpleWorker([get_queue(JobQueue.LOW)], connection=self.redis).work(burst=True)
+            SimpleWorker([get_queue(JobQueue.INTERACTIVE)], connection=self.redis).work(burst=True)
 
         self.assertEqual(build.call_count, 2)
-        job = get_queue(JobQueue.LOW).fetch_job(job.id)
+        job = get_queue(JobQueue.INTERACTIVE).fetch_job(job.id)
         assert job is not None
         self.assertEqual(job.get_status(), JobStatus.FAILED)
         self.assertEqual(job.retries_left, 0)

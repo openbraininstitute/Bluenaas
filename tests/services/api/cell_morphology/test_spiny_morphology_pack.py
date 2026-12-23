@@ -121,7 +121,7 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
 
         self.assertEqual(status.state, SpinyMorphologyPackState.READY)
         self.assertEqual((status.size, status.sha256, status.parts), (10, "abc", PARTS))
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_refused_by_its_marker(self):
         asset = spines_asset_of()
@@ -150,15 +150,15 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
 
                 self.assertEqual(status.state, SpinyMorphologyPackState.REFUSED)
                 self.assertEqual(status.reason, reason)
-                self.assertEqual(self.queued_ids(JobQueue.LOW), [])
-                self.assertEqual(self.queued_ids(JobQueue.CPU4_MEM16), [])
+                self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
+                self.assertEqual(self.queued_ids(JobQueue.ONDEMAND), [])
 
     def test_the_queue_is_chosen_by_the_file_size(self):
         for size, queue in [
-            (1, JobQueue.LOW),
-            (300 * MB, JobQueue.LOW),
-            (300 * MB + 1, JobQueue.CPU4_MEM16),
-            (2 * 2**30, JobQueue.CPU4_MEM16),
+            (1, JobQueue.INTERACTIVE),
+            (300 * MB, JobQueue.INTERACTIVE),
+            (300 * MB + 1, JobQueue.ONDEMAND),
+            (2 * 2**30, JobQueue.ONDEMAND),
         ]:
             with self.subTest(size=size):
                 asset = spines_asset_of(size)
@@ -173,10 +173,11 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
 
         self.status_of(asset)
 
-        job = self.job_of(asset, JobQueue.LOW)
+        job = self.job_of(asset, JobQueue.INTERACTIVE)
         self.assertEqual(
             job.id,
-            f"spiny-morphology-pack-{self.epoch()}-v{SPINY_MORPHOLOGY_PACK_VERSION}-{asset.id}-low",
+            f"spiny-morphology-pack-{self.epoch()}-v{SPINY_MORPHOLOGY_PACK_VERSION}-{asset.id}"
+            "-interactive-1cpu-2gb",
         )
         self.assertEqual(
             job.func_name, "app.job.handlers.cell_morphology.spiny_morphology_pack.build"
@@ -188,7 +189,7 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
                 "asset_id": asset.id,
                 "version": SPINY_MORPHOLOGY_PACK_VERSION,
                 "epoch": self.epoch(),
-                "queue": "low",
+                "queue": "interactive-1cpu-2gb",
                 "user": "user",
                 "access_token": "token",
                 "project_context": self.project_context,
@@ -209,22 +210,22 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
         self.status_of(asset)
         self.status_of(spines_asset_of())
 
-        self.assertEqual(len(self.queued_ids(JobQueue.LOW)), 2)
+        self.assertEqual(len(self.queued_ids(JobQueue.INTERACTIVE)), 2)
 
     def test_no_second_job_while_one_is_queued_or_started(self):
         asset = spines_asset_of()
         self.status_of(asset)
-        job = self.job_of(asset, JobQueue.LOW)
+        job = self.job_of(asset, JobQueue.INTERACTIVE)
 
         status = self.status_of(asset)
         self.assertEqual(status.state, SpinyMorphologyPackState.BUILDING)
         self.assertEqual(status.queue_position, 0)
 
-        get_queue(JobQueue.LOW).remove(job)
+        get_queue(JobQueue.INTERACTIVE).remove(job)
         job.set_status(JobStatus.STARTED)
         self.assertEqual(self.status_of(asset).state, SpinyMorphologyPackState.BUILDING)
 
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_a_finished_job_without_a_pack_is_queued_again(self):
         asset = spines_asset_of()
@@ -234,12 +235,12 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
         self.addCleanup(logger.remove, sink)
         self.status_of(asset)
         self.assertEqual(logged, [])
-        job = self.job_of(asset, JobQueue.LOW)
-        get_queue(JobQueue.LOW).remove(job)
+        job = self.job_of(asset, JobQueue.INTERACTIVE)
+        get_queue(JobQueue.INTERACTIVE).remove(job)
         job.set_status(JobStatus.FINISHED)
 
         self.assertEqual(self.status_of(asset).state, SpinyMorphologyPackState.BUILDING)
-        self.assertEqual(self.job_of(asset, JobQueue.LOW).get_status(), JobStatus.QUEUED)
+        self.assertEqual(self.job_of(asset, JobQueue.INTERACTIVE).get_status(), JobStatus.QUEUED)
         self.assertEqual(
             logged,
             [f"The spiny morphology pack build of {asset.id} finished, but its files are not seen\n"],
@@ -248,8 +249,8 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
     def test_a_finished_build_is_seen_once_its_directories_are_refreshed(self):
         asset = spines_asset_of()
         self.status_of(asset)
-        job = self.job_of(asset, JobQueue.LOW)
-        get_queue(JobQueue.LOW).remove(job)
+        job = self.job_of(asset, JobQueue.INTERACTIVE)
+        get_queue(JobQueue.INTERACTIVE).remove(job)
         job.set_status(JobStatus.FINISHED)
 
         def files_appear(directory):
@@ -261,8 +262,8 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
             status = self.status_of(asset)
 
         self.assertEqual(status.state, SpinyMorphologyPackState.READY)
-        self.assertEqual(self.job_of(asset, JobQueue.LOW).get_status(), JobStatus.FINISHED)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.job_of(asset, JobQueue.INTERACTIVE).get_status(), JobStatus.FINISHED)
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_a_user_whose_build_was_refused_the_file_is_failed_without_a_job(self):
         asset = spines_asset_of()
@@ -271,13 +272,13 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
         status = self.status_of(asset)
 
         self.assertEqual(status.state, SpinyMorphologyPackState.FAILED)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
         # Not the others
         self.assertEqual(
             self.status_of(asset, user="another").state, SpinyMorphologyPackState.BUILDING
         )
-        job = self.job_of(asset, JobQueue.LOW)
+        job = self.job_of(asset, JobQueue.INTERACTIVE)
         self.assertEqual(job.kwargs["user"], "another")
 
     def test_a_refusal_is_kept_for_ten_minutes(self):
@@ -301,27 +302,28 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
         )
 
         self.assertEqual(
-            self.queued_ids(JobQueue.LOW),
+            self.queued_ids(JobQueue.INTERACTIVE),
             [
-                build_job_id(self.epoch(), asset.id, JobQueue.LOW),
-                build_job_id(self.epoch(), waiting.id, JobQueue.LOW),
+                build_job_id(self.epoch(), asset.id, JobQueue.INTERACTIVE),
+                build_job_id(self.epoch(), waiting.id, JobQueue.INTERACTIVE),
             ],
         )
         self.assertEqual(self.redis.keys("spiny-morphology-pack:waited:*"), [])
 
         # A build queued again without a refusal waits its turn
-        get_queue(JobQueue.LOW).remove(self.job_of(asset, JobQueue.LOW))
-        self.job_of(asset, JobQueue.LOW).set_status(JobStatus.FINISHED)
+        get_queue(JobQueue.INTERACTIVE).remove(self.job_of(asset, JobQueue.INTERACTIVE))
+        self.job_of(asset, JobQueue.INTERACTIVE).set_status(JobStatus.FINISHED)
         self.status_of(asset, user="another")
 
         self.assertEqual(
-            self.queued_ids(JobQueue.LOW)[-1], build_job_id(self.epoch(), asset.id, JobQueue.LOW)
+            self.queued_ids(JobQueue.INTERACTIVE)[-1],
+            build_job_id(self.epoch(), asset.id, JobQueue.INTERACTIVE),
         )
 
     def test_a_dead_build_is_retried_once_then_failed_for_an_hour(self):
         asset = spines_asset_of()
         self.status_of(asset)
-        job = self.job_of(asset, JobQueue.LOW)
+        job = self.job_of(asset, JobQueue.INTERACTIVE)
         directory = self.pack_dir_of(asset)
 
         # Its worker died: the started registry still lists it, its heartbeat over
@@ -333,7 +335,7 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
 
         self.assertEqual(status.state, SpinyMorphologyPackState.BUILDING)
         self.assertEqual(list(directory.iterdir()), [])
-        job = self.job_of(asset, JobQueue.LOW)
+        job = self.job_of(asset, JobQueue.INTERACTIVE)
         self.assertEqual(job.get_status(), JobStatus.QUEUED)
         self.assertEqual(job.retries_left, 0)
 
@@ -341,29 +343,29 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
         self.abandon(job)
 
         self.assertEqual(self.status_of(asset).state, SpinyMorphologyPackState.FAILED)
-        job = self.job_of(asset, JobQueue.LOW)
+        job = self.job_of(asset, JobQueue.INTERACTIVE)
         self.assertEqual(job.get_status(), JobStatus.FAILED)
         self.assertAlmostEqual(self.redis.ttl(job.key), FAILED_BUILD_TTL, delta=5)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
         # An hour later, the failed job has expired
         self.redis.delete(job.key)
 
         self.assertEqual(self.status_of(asset).state, SpinyMorphologyPackState.BUILDING)
-        self.assertEqual(self.job_of(asset, JobQueue.LOW).retries_left, 1)
+        self.assertEqual(self.job_of(asset, JobQueue.INTERACTIVE).retries_left, 1)
 
     def test_no_job_while_another_request_is_queueing_it(self):
         asset = spines_asset_of()
-        job_id = build_job_id(self.epoch(), asset.id, JobQueue.LOW)
+        job_id = build_job_id(self.epoch(), asset.id, JobQueue.INTERACTIVE)
         self.redis.set(f"spiny-morphology-pack:enqueue:{job_id}", 1)
 
         self.assertEqual(self.status_of(asset).state, SpinyMorphologyPackState.BUILDING)
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
         self.redis.delete(f"spiny-morphology-pack:enqueue:{job_id}")
         self.status_of(asset)
 
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [job_id])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [job_id])
         self.assertIsNone(self.redis.get(f"spiny-morphology-pack:enqueue:{job_id}"))
 
     def test_the_epoch_is_read_on_each_request_and_no_directory_is_created(self):
@@ -376,10 +378,10 @@ class TestSpinyMorphologyPackStatus(SpinyMorphologyPackTestCase):
 
         self.assertNotEqual(self.epoch(), first)
         self.assertEqual(
-            set(self.queued_ids(JobQueue.LOW)),
+            set(self.queued_ids(JobQueue.INTERACTIVE)),
             {
-                build_job_id(first, asset.id, JobQueue.LOW),
-                build_job_id(self.epoch(), asset.id, JobQueue.LOW),
+                build_job_id(first, asset.id, JobQueue.INTERACTIVE),
+                build_job_id(self.epoch(), asset.id, JobQueue.INTERACTIVE),
             },
         )
         self.assertEqual(list(self.storage.iterdir()), [])
@@ -413,7 +415,7 @@ class TestVersion(SpinyMorphologyPackTestCase):
         self.assertEqual(raised.exception.http_status_code, HTTPStatus.CONFLICT)
         self.assertIn(f"version {SPINY_MORPHOLOGY_PACK_VERSION}", raised.exception.message)
         get_entity.assert_not_called()
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
 
 class TestGetSpinesAsset(SpinyMorphologyPackTestCase):

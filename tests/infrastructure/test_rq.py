@@ -8,7 +8,7 @@ os.environ.setdefault("ACCOUNTING_DISABLED", "1")
 from rq.job import JobStatus
 
 from app.infrastructure import rq as rq_module
-from app.infrastructure.rq import get_started_job_ids, get_unfinished_job_ids
+from app.infrastructure.rq import JobQueue, get_started_job_ids, get_unfinished_job_ids
 
 
 def fake_queue(name: str, started: list[str], expired: list[str] | None = None):
@@ -27,6 +27,16 @@ def fake_queue(name: str, started: list[str], expired: list[str] | None = None):
 
 def fake_job(job_id: str, status: JobStatus, func_name: str = "app.some.job"):
     return SimpleNamespace(id=job_id, func_name=func_name, get_status=lambda refresh=True: status)
+
+
+class TestJobQueue(unittest.TestCase):
+    def test_a_build_queued_under_an_old_name_finds_its_queue(self):
+        self.assertIs(JobQueue("low"), JobQueue.INTERACTIVE)
+        self.assertIs(JobQueue("4cpu-16gb"), JobQueue.ONDEMAND)
+
+    def test_an_unknown_name_is_refused(self):
+        with self.assertRaises(ValueError):
+            JobQueue("huge")
 
 
 class TestGetPickedUpJobIds(unittest.TestCase):

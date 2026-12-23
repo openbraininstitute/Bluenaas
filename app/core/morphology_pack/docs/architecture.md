@@ -31,7 +31,7 @@ flowchart TD
     finest --> bytes["Header, index, somas, blocks"]
 ```
 
-The levels are packed coarsest first. Each level's chunks are encoded over the pool as they are cut. `levels` is `LEVELS` unless given. At `COARSER_LEVELS`, which the job asks for where `LEVELS` are over the cap on `4cpu-16gb`, the middle level is the last packed.
+The levels are packed coarsest first. Each level's chunks are encoded over the pool as they are cut. `levels` is `LEVELS` unless given. At `COARSER_LEVELS`, which the job asks for where `LEVELS` are over the cap on `ondemand-4cpu-16gb`, the middle level is the last packed.
 
 1. **The populations.** The circuit's biophysical node populations, sorted by name.
    - For each: every cell's position, its rotation as a matrix, and its morphology's name.

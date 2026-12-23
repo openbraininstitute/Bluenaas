@@ -86,7 +86,7 @@ class TestBuildSpinyMorphologyPack(SpinyMorphologyPackTestCase):
         self,
         epoch: str | None = None,
         version: int = SPINY_MORPHOLOGY_PACK_VERSION,
-        queue: JobQueue = JobQueue.LOW,
+        queue: JobQueue = JobQueue.INTERACTIVE,
     ):
         epoch = epoch or self.epoch()
         service.build_spiny_morphology_pack(
@@ -129,8 +129,8 @@ class TestBuildSpinyMorphologyPack(SpinyMorphologyPackTestCase):
 
     def test_the_asset_is_downloaded_with_the_user_token_to_local_disk_and_removed(self):
         for queue, limit, data in [
-            (JobQueue.LOW, SMALL_SOURCE_BYTES, SMALL_SOURCE_DATA_BYTES),
-            (JobQueue.CPU4_MEM16, MAX_SOURCE_BYTES, MAX_SOURCE_DATA_BYTES),
+            (JobQueue.INTERACTIVE, SMALL_SOURCE_BYTES, SMALL_SOURCE_DATA_BYTES),
+            (JobQueue.ONDEMAND, MAX_SOURCE_BYTES, MAX_SOURCE_DATA_BYTES),
         ]:
             with self.subTest(queue=queue):
                 self.downloaded_to.clear()
@@ -218,11 +218,11 @@ class TestBuildSpinyMorphologyPack(SpinyMorphologyPackTestCase):
             with self.subTest(error=type(error).__name__):
                 self.build_pack.side_effect = error
 
-                self.run_build(queue=JobQueue.CPU4_MEM16)
+                self.run_build(queue=JobQueue.ONDEMAND)
 
                 marker = json.loads((self.directory() / NO_PACK_FILE_NAME).read_text())
                 self.assertEqual(marker, {"reason": "too_large", "details": str(error)})
-                self.assertEqual(self.queued_ids(JobQueue.CPU4_MEM16), [])
+                self.assertEqual(self.queued_ids(JobQueue.ONDEMAND), [])
                 (self.directory() / NO_PACK_FILE_NAME).unlink()
 
     def check_moved_to_the_large_queue(self):
@@ -236,15 +236,15 @@ class TestBuildSpinyMorphologyPack(SpinyMorphologyPackTestCase):
             return enqueue_build(*args, **kwargs)
 
         with patch.object(service, "enqueue_build", side_effect=enqueue):
-            self.run_build(queue=JobQueue.LOW)
+            self.run_build(queue=JobQueue.INTERACTIVE)
 
         self.assertEqual(lock_held, [False])
         self.assertFalse((self.directory() / NO_PACK_FILE_NAME).exists())
-        job_id = build_job_id(self.epoch(), self.asset.id, JobQueue.CPU4_MEM16)
-        self.assertEqual(self.queued_ids(JobQueue.CPU4_MEM16), [job_id])
-        job = get_queue(JobQueue.CPU4_MEM16).fetch_job(job_id)
+        job_id = build_job_id(self.epoch(), self.asset.id, JobQueue.ONDEMAND)
+        self.assertEqual(self.queued_ids(JobQueue.ONDEMAND), [job_id])
+        job = get_queue(JobQueue.ONDEMAND).fetch_job(job_id)
         assert job is not None
-        self.assertEqual(job.kwargs["queue"], JobQueue.CPU4_MEM16.value)
+        self.assertEqual(job.kwargs["queue"], JobQueue.ONDEMAND.value)
         self.assertEqual(job.kwargs["user"], USER)
         self.assertEqual(job.kwargs["access_token"], "token")
 
@@ -269,7 +269,7 @@ class TestBuildSpinyMorphologyPack(SpinyMorphologyPackTestCase):
         self.assertEqual(list(self.directory().iterdir()), [])
         self.assertTrue(was_refused_build(self.epoch(), self.asset.id, USER))
         self.assertFalse(was_refused_build(self.epoch(), self.asset.id, "another"))
-        self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+        self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_a_download_refused_for_an_expired_token_is_noted_for_the_user(self):
         self.check_refused(HTTPStatus.UNAUTHORIZED)
@@ -346,14 +346,14 @@ class TestLimits(SpinyMorphologyPackTestCase):
         # 864691135309722950-with-spines.h5: gzip-compressed, 282.4 MB on disk, read into 486.7 MB
         file_bytes, data_bytes = 282_400_000, 486_700_000
 
-        self.assertEqual(build_queue(file_bytes), JobQueue.LOW)
-        self.assertGreater(data_limit(JobQueue.LOW), data_bytes)
+        self.assertEqual(build_queue(file_bytes), JobQueue.INTERACTIVE)
+        self.assertGreater(data_limit(JobQueue.INTERACTIVE), data_bytes)
 
     def test_a_file_at_the_limit_holding_as_much_data_as_the_sample_is_built(self):
         ratio = 486.7 / 282.4
 
-        self.assertGreater(data_limit(JobQueue.LOW), SMALL_SOURCE_BYTES * ratio)
-        self.assertGreater(data_limit(JobQueue.CPU4_MEM16), MAX_SOURCE_BYTES * ratio)
+        self.assertGreater(data_limit(JobQueue.INTERACTIVE), SMALL_SOURCE_BYTES * ratio)
+        self.assertGreater(data_limit(JobQueue.ONDEMAND), MAX_SOURCE_BYTES * ratio)
 
 
 class TestDownload(SpinyMorphologyPackTestCase):
@@ -422,7 +422,7 @@ class TestFailedBuildInTheWorker(SpinyMorphologyPackTestCase):
         asset = spines_asset_of()
         epoch = self.epoch()
         job = enqueue_build(
-            JobQueue.LOW,
+            JobQueue.INTERACTIVE,
             epoch=epoch,
             morphology_id=uuid4(),
             asset_id=asset.id,
@@ -439,11 +439,11 @@ class TestFailedBuildInTheWorker(SpinyMorphologyPackTestCase):
 
         with patch.object(service, "_build", side_effect=fail) as build:
             # A burst worker runs the retry too
-            SimpleWorker([get_queue(JobQueue.LOW)], connection=self.redis).work(burst=True)
+            SimpleWorker([get_queue(JobQueue.INTERACTIVE)], connection=self.redis).work(burst=True)
 
         self.assertEqual(build.call_count, 2)
-        self.assertEqual(build.call_args.kwargs["queue"], JobQueue.LOW)
-        job = get_queue(JobQueue.LOW).fetch_job(job.id)
+        self.assertEqual(build.call_args.kwargs["queue"], JobQueue.INTERACTIVE)
+        job = get_queue(JobQueue.INTERACTIVE).fetch_job(job.id)
         assert job is not None
         self.assertEqual(job.get_status(), JobStatus.FAILED)
         self.assertEqual(job.retries_left, 0)

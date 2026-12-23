@@ -82,8 +82,8 @@ class TestLfpSummaryRoutes(LfpSummaryTestCase):
         self.assertEqual(response.status_code, HTTPStatus.OK)
         self.assertEqual(response.json()["state"], "building")
         self.assertEqual(
-            self.queued_ids(JobQueue.LOW),
-            [build_job_id(self.epoch(), self.report.id, JobQueue.LOW)],
+            self.queued_ids(JobQueue.INTERACTIVE),
+            [build_job_id(self.epoch(), self.report.id, JobQueue.INTERACTIVE)],
         )
         self.get_report.assert_called_once()
         self.assertEqual(self.get_report.call_args.args, (self.result_id, self.report.id))
@@ -110,7 +110,7 @@ class TestLfpSummaryRoutes(LfpSummaryTestCase):
                 response = self.client.get(self.url(part), headers=self.headers)
 
                 self.assertEqual(response.status_code, HTTPStatus.NOT_FOUND)
-                self.assertEqual(self.queued_ids(JobQueue.LOW), [])
+                self.assertEqual(self.queued_ids(JobQueue.INTERACTIVE), [])
 
     def test_get_checks_access_before_it_serves(self):
         self.build()

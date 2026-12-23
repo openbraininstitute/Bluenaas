@@ -139,7 +139,7 @@ def enqueue_reclaim(
     mark: bool = True,
 ) -> Job:
     """Queue a check of the retired epochs of the cache, see `reclaim_retired_cache`."""
-    queue = get_queue(JobQueue.MEDIUM)
+    queue = get_queue(JobQueue.INTERACTIVE)
     args = (JobFn.RECLAIM_RETIRED_CACHE, kind.value, attempt, previous_epoch)
     kwargs = {
         "follow_up": follow_up,
