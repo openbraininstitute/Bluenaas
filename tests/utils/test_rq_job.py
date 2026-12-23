@@ -199,7 +199,7 @@ class TestFailureSuccessHandlersCid(unittest.TestCase):
 
         job = Mock()
         job.id = "job-fail"
-        job.meta = {"cid": "xk9abr2m", "stream_ctx": None}
+        job.meta = {"cid": "xk9abr2m"}
 
         on_failure_default_handler(job, None, ValueError, ValueError("boom"), None)
 
@@ -212,7 +212,7 @@ class TestFailureSuccessHandlersCid(unittest.TestCase):
 
         job = Mock()
         job.id = "job-ok"
-        job.meta = {"cid": "ab3cd4ef", "stream_ctx": None}
+        job.meta = {"cid": "ab3cd4ef"}
 
         on_success_default_handler(job, None, "result")
 
@@ -225,7 +225,7 @@ class TestFailureSuccessHandlersCid(unittest.TestCase):
 
         job = Mock()
         job.id = "job-no-cid"
-        job.meta = {"stream_ctx": None}
+        job.meta = {}
 
         on_failure_default_handler(job, None, ValueError, ValueError("boom"), None)
 

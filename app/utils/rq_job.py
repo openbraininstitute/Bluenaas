@@ -1,10 +1,10 @@
 import asyncio
 import time
-from typing import Any, AsyncGenerator, Callable, Dict, Iterable, TypeVar
+from typing import Any, AsyncGenerator, Callable, TypeVar
 from uuid import uuid4
 
 from loguru import logger
-from rq import Queue, get_current_job
+from rq import Queue
 from rq.job import Job
 from rq.job import JobStatus as RQJobStatus
 
@@ -58,7 +58,7 @@ def _job_cid(job) -> str:
 
 
 def on_failure_default_handler(job, connection, exc_type, exc_value, traceback):
-    stream = JobStream(compose_key(job.id), ctx=job.meta.get("stream_ctx", None))
+    stream = JobStream(compose_key(job.id))
 
     with logger.contextualize(cid=_job_cid(job)):
         logger.error(
@@ -71,7 +71,7 @@ def on_failure_default_handler(job, connection, exc_type, exc_value, traceback):
 
 
 def on_success_default_handler(job, connection, result):
-    stream = JobStream(compose_key(job.id), ctx=job.meta.get("stream_ctx", None))
+    stream = JobStream(compose_key(job.id))
 
     with logger.contextualize(cid=_job_cid(job)):
         logger.info(f"Job {job.id} completed successfully")
@@ -84,12 +84,10 @@ async def dispatch(
     job_queue: Queue,
     fn: FunctionReferenceType,
     *,
-    depends_on: Iterable[Job] | None = None,
     job_args: tuple = (),
     job_id: str | None = None,
     job_kwargs: dict = {},
     meta: dict = {},
-    stream_ctx: Dict[str, Any] | None = None,
     result_ttl: int | None = None,
     timeout: int = settings.MAX_JOB_DURATION,
 ) -> tuple[Job, AsyncGenerator[Any, Any]]:
@@ -103,7 +101,7 @@ async def dispatch(
     stream_key = compose_key(job_id)
     read_stream = redis_stream_reader(stream_key)
 
-    write_stream = JobStream(stream_key, ctx=stream_ctx)
+    write_stream = JobStream(stream_key)
 
     cid = cid_var.get()
 
@@ -112,13 +110,11 @@ async def dispatch(
             fn,
             *job_args,
             **job_kwargs,
-            depends_on=depends_on,
             job_id=job_id,
             job_timeout=timeout,
             meta={
                 **meta,
                 "cid": cid,
-                "stream_ctx": stream_ctx,
             },
             result_ttl=result_ttl,
             # Default handlers only stream status updates
@@ -178,16 +174,3 @@ async def wait_for_job(
         await asyncio.sleep(poll_interval)
 
     raise TimeoutError(f"Job {job.id} did not complete within {timeout} seconds")
-
-
-def get_current_job_stream() -> JobStream:
-    """Get the current job stream. Can be called only from a worker."""
-    job = get_current_job()
-
-    if job is None:
-        raise ValueError("No job found")
-
-    stream_key = compose_key(job.id)
-    job_ctx = job.meta.get("stream_ctx")
-
-    return JobStream(stream_key, ctx=job_ctx)
