@@ -20,7 +20,7 @@ WORKDIR /app
 
 # TODO: remove what's not needed
 RUN apt-get update \
-  && apt-get install -q -y --no-install-recommends build-essential mpich libmpich-dev \
+  && apt-get install -q -y --no-install-recommends build-essential \
   && rm -rf /var/lib/apt/lists/*
 
 ARG ENVIRONMENT
@@ -48,7 +48,7 @@ SHELL ["bash", "-e", "-x", "-o", "pipefail", "-c"]
 
 # TODO: remove what's not needed
 RUN apt-get update \
-  && apt-get install -q -y --no-install-recommends build-essential mpich libmpich-dev libhdf5-dev \
+  && apt-get install -q -y --no-install-recommends build-essential libhdf5-dev \
   && rm -rf /var/lib/apt/lists/*
 
 ARG HOST_UID=1000
